@@ -955,7 +955,9 @@ FnBoolTrigEval CompileBoolTriggerL2(const uint8_t* root, uint8_t mode, uint32_t&
 constexpr size_t   kL2Sets          = 16384u;
 constexpr size_t   kL2SetMask       = kL2Sets - 1u;
 constexpr size_t   kL2Ways          = 4u;
-constexpr uint16_t kL2HotThreshold  = 8u;
+constexpr uint16_t kL2HotThreshold  = 10u;
+constexpr size_t   kL2StripeCount   = 64u;
+constexpr size_t   kL2StripeMask    = kL2StripeCount - 1u;
 
 struct L2JitEntry {
     std::atomic<uint32_t>  seq{0u};      // seqlock: odd = writer active, even = stable
@@ -971,9 +973,20 @@ struct alignas(64) L2JitSet {
     L2JitEntry ways[kL2Ways]{};
 };
 
-L2JitSet                          g_l2_table[kL2Sets]{};
-alignas(64) std::atomic<uint16_t> g_l2_set_hits[kL2Sets]{};
-SRWLOCK                           g_l2_table_lock = SRWLOCK_INIT;
+// Per-set heavy-hitter candidate filter: prevents 1-shot cold triggers in huge mods (MD/TNO)
+// from compiling on their first call after a hot sibling raised the set counter.
+struct L2HotFilter {
+    std::atomic<uintptr_t> cand_ptr{0u};
+    std::atomic<uint16_t>  cand_hits{0u};
+};
+
+struct alignas(64) L2StripeLock {
+    SRWLOCK lock = SRWLOCK_INIT;
+};
+
+L2JitSet     g_l2_table[kL2Sets]{};
+L2HotFilter  g_l2_hot_filter[kL2Sets]{};
+L2StripeLock g_l2_stripe_locks[kL2StripeCount]{};
 
 __forceinline size_t HashL2Set(uintptr_t self_ptr, uint8_t mode) noexcept {
     const uint64_t x = (static_cast<uint64_t>(self_ptr) >> 4) ^ (static_cast<uint64_t>(mode) * 0x517CC1B727220A95ULL);
@@ -1005,13 +1018,23 @@ uint8_t EvalBoolTriggerL2Cold(void* self,
                               uintptr_t arr,
                               int32_t count,
                               uint32_t cur_epoch) {
-    const uint16_t hits = g_l2_set_hits[set_idx].fetch_add(1u, std::memory_order_relaxed) + 1u;
+    const uintptr_t sp = reinterpret_cast<uintptr_t>(self);
+    L2HotFilter& hf = g_l2_hot_filter[set_idx];
+    uint16_t hits = 0u;
+    if (hf.cand_ptr.load(std::memory_order_relaxed) == sp) {
+        hits = hf.cand_hits.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    } else {
+        hf.cand_ptr.store(sp, std::memory_order_relaxed);
+        hf.cand_hits.store(1u, std::memory_order_relaxed);
+        hits = 1u;
+    }
     if (hits >= kL2HotThreshold) {
-        const uintptr_t sp = reinterpret_cast<uintptr_t>(self);
-        const uint32_t  em = (cur_epoch << 2) | (static_cast<uint32_t>(mode) & 3u);
-        FnBoolTrigEval  compiled_fn = nullptr;
+        hf.cand_hits.store(0u, std::memory_order_relaxed);
+        const uint32_t em = (cur_epoch << 2) | (static_cast<uint32_t>(mode) & 3u);
+        FnBoolTrigEval compiled_fn = nullptr;
 
-        AcquireSRWLockExclusive(&g_l2_table_lock);
+        SRWLOCK& stripe_lock = g_l2_stripe_locks[set_idx & kL2StripeMask].lock;
+        AcquireSRWLockExclusive(&stripe_lock);
         const uint32_t lock_epoch = g_session_epoch.load(std::memory_order_acquire);
         if (lock_epoch == cur_epoch) {
             L2JitSet& set = g_l2_table[set_idx];
@@ -1057,7 +1080,7 @@ uint8_t EvalBoolTriggerL2Cold(void* self,
                 slot.seq.fetch_add(1u, std::memory_order_release);
             }
         }
-        ReleaseSRWLockExclusive(&g_l2_table_lock);
+        ReleaseSRWLockExclusive(&stripe_lock);
 
         if (compiled_fn) {
             g_stat_l2_jit_hits.fetch_add(1u, std::memory_order_relaxed);
@@ -1473,11 +1496,14 @@ void OnKswiJitSessionReset() {
 
     g_flag_epoch.fetch_add(1u, std::memory_order_release);
 
-    AcquireSRWLockExclusive(&g_l2_table_lock);
+    for (size_t st = 0u; st < kL2StripeCount; ++st) {
+        AcquireSRWLockExclusive(&g_l2_stripe_locks[st].lock);
+    }
     const uint32_t next_epoch = (g_session_epoch.load(std::memory_order_relaxed) + 1u) & 0x3FFFFFFFu;
     g_session_epoch.store((next_epoch == 0u) ? 1u : next_epoch, std::memory_order_release);
     for (size_t s = 0u; s < kL2Sets; ++s) {
-        g_l2_set_hits[s].store(0u, std::memory_order_relaxed);
+        g_l2_hot_filter[s].cand_ptr.store(0u, std::memory_order_relaxed);
+        g_l2_hot_filter[s].cand_hits.store(0u, std::memory_order_relaxed);
         for (size_t w = 0u; w < kL2Ways; ++w) {
             L2JitEntry& slot = g_l2_table[s].ways[w];
             slot.seq.fetch_add(1u, std::memory_order_acq_rel);
@@ -1489,7 +1515,9 @@ void OnKswiJitSessionReset() {
             slot.seq.fetch_add(1u, std::memory_order_release);
         }
     }
-    ReleaseSRWLockExclusive(&g_l2_table_lock);
+    for (size_t st = kL2StripeCount; st-- > 0u;) {
+        ReleaseSRWLockExclusive(&g_l2_stripe_locks[st].lock);
+    }
 }
 
 void GetKswiJitStats(KswiJitStats& out) {
@@ -1649,12 +1677,15 @@ bool IsOffsiteBuildingEffect(void* effect_ptr) {
 void ShutdownKswiJit(bool process_terminating) noexcept {
     if (process_terminating) return;
 
-    // Invalidate all L2 JIT slots under table lock BEFORE releasing W^X code slabs
-    AcquireSRWLockExclusive(&g_l2_table_lock);
+    // Invalidate all L2 JIT slots under stripe locks BEFORE releasing W^X code slabs
+    for (size_t st = 0u; st < kL2StripeCount; ++st) {
+        AcquireSRWLockExclusive(&g_l2_stripe_locks[st].lock);
+    }
     const uint32_t next_epoch = (g_session_epoch.load(std::memory_order_relaxed) + 1u) & 0x3FFFFFFFu;
     g_session_epoch.store((next_epoch == 0u) ? 1u : next_epoch, std::memory_order_release);
     for (size_t s = 0u; s < kL2Sets; ++s) {
-        g_l2_set_hits[s].store(0u, std::memory_order_relaxed);
+        g_l2_hot_filter[s].cand_ptr.store(0u, std::memory_order_relaxed);
+        g_l2_hot_filter[s].cand_hits.store(0u, std::memory_order_relaxed);
         for (size_t w = 0u; w < kL2Ways; ++w) {
             L2JitEntry& slot = g_l2_table[s].ways[w];
             slot.seq.fetch_add(1u, std::memory_order_acq_rel);
@@ -1666,7 +1697,9 @@ void ShutdownKswiJit(bool process_terminating) noexcept {
             slot.seq.fetch_add(1u, std::memory_order_release);
         }
     }
-    ReleaseSRWLockExclusive(&g_l2_table_lock);
+    for (size_t st = kL2StripeCount; st-- > 0u;) {
+        ReleaseSRWLockExclusive(&g_l2_stripe_locks[st].lock);
+    }
 
     g_l2_slab_pool.ReleaseAll();
 }
@@ -2080,7 +2113,8 @@ bool RunKswiJitUnitTests() {
         *reinterpret_cast<int32_t*>(heap_nor + 0x14)   = 1;
 
         const size_t hot_set = HashL2Set(reinterpret_cast<uintptr_t>(heap_nor), 1u);
-        g_l2_set_hits[hot_set].store(kL2HotThreshold + 4u, std::memory_order_relaxed);
+        g_l2_hot_filter[hot_set].cand_ptr.store(reinterpret_cast<uintptr_t>(heap_nor), std::memory_order_relaxed);
+        g_l2_hot_filter[hot_set].cand_hits.store(kL2HotThreshold + 4u, std::memory_order_relaxed);
 
         const uint64_t comp_before = g_stat_l2_jit_compiled.load(std::memory_order_relaxed);
         const uint64_t byp_before  = g_stat_meta_scope_bypasses.load(std::memory_order_relaxed);

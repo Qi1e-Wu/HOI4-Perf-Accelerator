@@ -147,7 +147,10 @@ void ConfigureDispatchersFromTopology() noexcept {
     const auto& topo = eng::os::GetTopologyInfo();
     uint32_t p_cores = 4u;
     uint32_t e_cores = 0u;
-    if (topo.is_hybrid_p_e || topo.is_asymmetric_l3 || topo.bg_cpu_set_count > 0u) {
+    if (topo.is_hybrid_p_e && topo.bg_phys_cores > 0u && topo.perf_phys_cores > 0u) {
+        p_cores = topo.perf_phys_cores;
+        e_cores = topo.bg_phys_cores;
+    } else if (topo.is_hybrid_p_e || topo.is_asymmetric_l3 || topo.bg_cpu_set_count > 0u) {
         p_cores = (topo.perf_cpu_set_count > 0u)
             ? topo.perf_cpu_set_count
             : ((topo.perf_phys_cores > 0u) ? topo.perf_phys_cores : 1u);
