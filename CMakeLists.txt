@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
 project(HOI4PerfAccelerator LANGUAGES C CXX)
 
+# Keep the offline Mac targets independent of the MSVC plugin and its dependencies.
+if(APPLE)
+    include(CTest)
+    add_subdirectory(macos)
+    return()
+endif()
+
 # Enforce static CRT (/MT) across every target and third-party subproject
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 if(POLICY CMP0091)
