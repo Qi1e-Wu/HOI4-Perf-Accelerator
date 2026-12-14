@@ -121,7 +121,8 @@ void snapshot(Regions regions, uint32_t countries, uint32_t step) {
 }
 } // namespace
 
-bool update(Regions regions, uint32_t countries, uint32_t step, Path path) {
+bool update(Regions regions, uint32_t countries, uint32_t step, Path path,
+            std::size_t snapshot_budget) {
     if (!step || countries > std::numeric_limits<std::int32_t>::max()) return false;
     if (!countries || regions.empty()) return true;
     std::size_t max_wings = 0;
@@ -140,6 +141,8 @@ bool update(Regions regions, uint32_t countries, uint32_t step, Path path) {
             by_target(regions, 0, countries);
         return true;
     }
+    if (path == Path::snapshot && !snapshot_fits(countries, regions.size(), snapshot_budget))
+        path = Path::mask64;
     if ((path == Path::snapshot || (path == Path::adaptive && step > 8)) &&
         mostly_filled(regions, countries))
         path = Path::mask64;

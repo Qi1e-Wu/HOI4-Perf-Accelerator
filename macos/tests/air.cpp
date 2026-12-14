@@ -47,6 +47,34 @@ void boundaries() {
     CHECK(!world.views[0].flag(0)); // validate every region before writing
 }
 
+void snapshot_limit() {
+    // 256 rows of 2 words each, plus one 4-word row for first matches.
+    static_assert(air::snapshot_fits(256, 96, 4128));
+    static_assert(!air::snapshot_fits(256, 96, 4127));
+    static_assert(air::snapshot_fits(64, 64, 520));
+    static_assert(!air::snapshot_fits(64, 65, 520));
+    static_assert(!air::snapshot_fits(65, 64, 528));
+    static_assert(!air::snapshot_fits(UINT32_MAX, SIZE_MAX, SIZE_MAX));
+    static_assert(!air::snapshot_fits(1, SIZE_MAX, SIZE_MAX));
+    static_assert(!air::snapshot_fits(1u << 21, 1, SIZE_MAX));
+    static_assert(air::snapshot_fits(UINT32_MAX, 0, 0));
+
+    World world(65);
+    for (auto& region : world.storage) {
+        region.initial.assign(65, 0);
+        region.initial[4] = 3;
+        region.add(0, true, false, {{1}});
+        region.add(0, true, true, {{0}, {1}, {2}, {4}, {64}, {66}});
+    }
+    world.prepare();
+    constexpr std::size_t needed = (65 * 2 + 2) * sizeof(std::uint64_t);
+    for (auto limit : std::array<std::size_t, 4>{0, needed - 1, needed, SIZE_MAX}) {
+        world.reset();
+        CHECK(air::update(world.views, 65, 4, air::Path::snapshot, limit));
+        world.verify();
+    }
+}
+
 void phase_changes() {
     // All 16 evenly spaced samples are nonzero. Neither a missed country
     // between samples nor a short final 512-country tile may be dropped.
@@ -150,6 +178,7 @@ void distributions() {
 
 int main() {
     boundaries();
+    snapshot_limit();
     phase_changes();
     random_inputs();
     distributions();
