@@ -54,3 +54,20 @@ python3 -B compare.py --control a1/report.json a2/report.json a3/report.json \
 ```
 
 汇总只接收完整轮次，核验日期、设置、计时脚本、Mod 和启动编号。实验前保持游戏文件与创意工坊内容不变。工具不对创意工坊目录逐文件计算哈希。报告各轮总耗时、单日中位数、P95、最长日和两组总耗时中位数。正的 `time_saved_percent` 代表候选组较快。只有每组至少三轮、最慢候选也快于最快对照，且中位数改善超过对照极差，才标记 `clear_separation`。该标记用于筛选复测对象，不是统计显著性检验。随机开局不保证相同事件序列，不能代替同档状态对照。
+
+## 同档重放
+
+要剔除新开局初始条件差异，可以生成仅用于测试的本地月初自动存档，然后从副本重复加载。不会选择个人存档。计时 Mod 在生成和重放时都需要存在。只用于对照线程等保持播放集一致的参数。图标 Mod 在新开局验证，读档不会再次执行开局标记。
+
+```sh
+runs="$(mktemp -d)"
+python3 -B trial.py "$runs/seed" --make-seed
+python3 -B trial.py "$runs/default" --seed "$runs/seed" --days 60
+python3 -B trial.py "$runs/ten" --seed "$runs/seed" --days 60 --threads 10
+python3 -B compare.py --factor threads --control "$runs/default/report.json" \
+    --candidate "$runs/ten/report.json"
+```
+
+`--make-seed` 只在隔离目录启用每月自动存档，跑 35 个游戏日，写入本地存档的 SHA-256 和日期。重放将自动存档关闭，校验播放集、计时文件、存档哈希、游戏版本和实际开局日期。游戏结束时再次检查副本内容。启动参数使用 `-continuelastsave`。工具只接受在隔离测试里生成的本地 `autosave.hoi4`，不接受云端存档或任意外部文件引用。包含游戏数据的测试目录留在本机，勿上传到仓库。
+
+比较器拒绝混用不同起点，也会核对游戏报告的读档错误。比较可见事件时保留游戏日期、文本和顺序，忽略现实时间戳、设备恢复和计时标记。若事件不同或没有可见事件，不能给出明确的重放收益信号。即使所有可见事件一致，也无法据此校验未记录的 AI 决策、随机数状态或全部游戏世界。

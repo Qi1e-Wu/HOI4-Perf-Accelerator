@@ -17,7 +17,8 @@ def read_report(path):
     times = report["daily_ms"]
     dates = [(trial.game_day(date.fromisoformat(s)), h) for s, h in report["dates"]]
     if (
-        report["status"] != "complete"
+        "seed" in report
+        or report["status"] != "complete"
         or report["exit_code"] != 0
         or not report["isolated"]
         or not obs["logs_current"]
@@ -65,6 +66,19 @@ def compare(controls, candidates, factor="icons"):
     all_runs = controls + candidates
     before = min(controls, key=lambda r: r["observations"]["run_id"])
     first = before["observations"]
+    seeded = bool(before.get("save_sha256"))
+    if any(r.get("save_sha256") != before.get("save_sha256") for r in all_runs):
+        raise ValueError("different saves or a mix of replays and new games")
+    events_match = None
+    if seeded:
+        for key in ["start", "warnings_sha256", "load_warnings"]:
+            if before.get(key) is None or any(r.get(key) != before[key] for r in all_runs):
+                raise ValueError("inconsistent save load evidence")
+        events_match = bool(
+            before.get("events_sha256")
+            and before.get("logged_events")
+            and all(r.get("events_sha256") == before["events_sha256"] for r in all_runs)
+        )
     ids = [r["observations"]["run_id"] for r in all_runs]
     if min(ids) <= 0 or len(set(ids)) != len(ids):
         raise ValueError("duplicate or missing engine launch")
@@ -103,6 +117,9 @@ def compare(controls, candidates, factor="icons"):
     # favorable launch, especially for independently randomized new games.
     return {
         "factor": factor,
+        "same_save": seeded,
+        "load_warnings_per_run": before.get("load_warnings"),
+        "logged_events_match": events_match,
         "days": len(before["daily_ms"]),
         "control": base,
         "candidate": alt,
@@ -110,7 +127,8 @@ def compare(controls, candidates, factor="icons"):
         "control_spread_s": round(spread, 4),
         "clear_separation": len(controls) >= 3
         and alt["range_s"][1] < base["range_s"][0]
-        and delta > spread,
+        and delta > spread
+        and events_match is not False,
     }
 
 

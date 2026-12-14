@@ -13,6 +13,7 @@ import time
 
 import evidence
 import install
+import replay
 
 GAME = Path.home() / "Library/Application Support/Steam/steamapps/common/Hearts of Iron IV"
 DAY = re.compile(rb"^\[\d+:\d+:\d+\]\[(\d+)\.(\d+)\.(\d+)\.(\d+)\]: MAC_TEST_V1 day\r?$", re.M)
@@ -137,13 +138,20 @@ def run(args):
         raise ValueError("keep trials outside the game and user profile")
     initial = original_files(source)
     prepare(source, dest, icons=args.icons, meter=bool(args.days), samples=args.samples, hz=args.hz)
+    meter_hash = hashlib.sha256(CLOCK + DAILY).hexdigest() if args.days else None
+    if args.make_seed:
+        settings = dest / "settings.txt"
+        settings.write_text(
+            re.sub(r'(?m)^([ \t]*autosave[ \t]*=)"NEVER"$', r'\1"MONTHLY"', settings.read_text())
+        )
+    seed = replay.copy_seed(args.seed.resolve(), dest, meter_hash) if args.seed else None
     settings_hash = hashlib.sha256((dest / "settings.txt").read_bytes()).hexdigest()
     command = [
         str(GAME / "hoi4.app/Contents/MacOS/hoi4"),
         "-gdpr-compliant",
         "-userdir=" + str(dest),
         "-nosound",
-        "-start_tag=USA",
+        "-continuelastsave" if seed else "-start_tag=USA",
         "-start_speed=5",
     ]
     if args.threads:
@@ -215,10 +223,15 @@ def run(args):
         "isolated": initial == original_files(source),
         "requested_threads": args.threads,
         "settings_sha256": settings_hash,
-        "meter_sha256": hashlib.sha256(CLOCK + DAILY).hexdigest() if args.days else None,
+        "meter_sha256": meter_hash,
         "dates": [[str(day), hour] for day, hour in entries],
         "daily_ms": [(t - s) / 1e6 for s, t in zip(times, times[1:])],
     }
+    if status == "complete" and child.returncode == 0 and result["isolated"]:
+        if args.make_seed:
+            result["seed"] = replay.seed_info(dest)
+        if seed:
+            result.update(replay.load_result(dest, seed, report["game_hash"]))
     (dest / "report.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
     print(
         status,
@@ -255,7 +268,18 @@ if __name__ == "__main__":
     parser.add_argument("--threads", type=int, choices=range(1, 33))
     parser.add_argument("--samples", type=int, choices=[0, 2, 4])
     parser.add_argument("--hz", type=int, choices=[30, 45, 60, 75])
+    seeds = parser.add_mutually_exclusive_group()
+    seeds.add_argument(
+        "--make-seed",
+        action="store_true",
+        help="create a local test autosave during 35 days of play",
+    )
+    seeds.add_argument("--seed", type=Path, help="fresh trial from a copy of a --make-seed profile")
     args = parser.parse_args()
+    if args.make_seed:
+        args.days = 35
+    if (args.seed or args.make_seed) and (args.icons or not args.days):
+        parser.error("use a clock-only playset and --days with a generated seed")
     if (
         not 0 <= args.days <= 365
         or not 30 <= args.timeout <= 1800
