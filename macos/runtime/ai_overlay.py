@@ -16,22 +16,20 @@ LIMIT = 2**20
 MODES = ("control", "indexed", *ai_probe.MODES)
 
 
-def read_file(path):
+def read_file(path, limit=LIMIT):
     if path.is_symlink() or not path.is_file():
         raise ValueError("expected a regular Workshop file")
     with path.open("rb") as f:
-        data = f.read(LIMIT + 1)
-    if len(data) > LIMIT:
+        data = f.read(limit + 1)
+    if len(data) > limit:
         raise ValueError("oversized Workshop input")
     return data
 
 
-def sources(profile, mods, root):
-    """Resolve the TFR replacement and later overrides in launcher order."""
+def workshop(profile, mods, root):
+    """Only local, unambiguous Workshop descriptors in launcher order."""
     if not 1 <= len(mods) <= 128 or len(set(mods)) != len(mods):
         raise ValueError("need a unique Workshop playset of at most 128 mods")
-    records = {}
-    tables = {FOLDER: {}, TAGS: {}}
     total = 0
     for i, ref in enumerate(mods):
         match = re.fullmatch(r"mod/ugc_([0-9]+)\.mod", ref)
@@ -42,12 +40,26 @@ def sources(profile, mods, root):
         total += len(descriptor)
         if total > 4 * LIMIT:
             raise ValueError("oversized Workshop manifest")
-        records[f"{i}/{ref}"] = descriptor
         text = descriptor.decode("utf-8-sig")
         paths = re.findall(r'(?im)^\s*path\s*=\s*"([^"]+)"\s*$', text)
         if paths != [str(mod)] or not mod.is_dir() or mod.is_symlink():
             raise ValueError("unexpected Workshop folder")
         replaces = re.findall(r'(?im)^\s*replace_path\s*=\s*"([^"]+)"\s*$', text)
+        if len(replaces) != len(re.findall(r"(?im)^\s*replace_path\s*=", text)):
+            raise ValueError("unsupported replacement path syntax")
+        yield i, mod, ref, descriptor, replaces
+
+
+def sources(profile, mods, root):
+    """Resolve the TFR replacement and later overrides in launcher order."""
+    records = {}
+    tables = {FOLDER: {}, TAGS: {}}
+    total = 0
+    for i, mod, ref, descriptor, replaces in workshop(profile, mods, root):
+        records[f"{i}/{ref}"] = descriptor
+        total += len(descriptor)
+        if total > 4 * LIMIT:
+            raise ValueError("oversized Workshop manifest")
         if i == 0 and str(FOLDER) not in replaces:
             raise ValueError("unrecognized TFR strategy layout")
         if i and any(p in {"common", str(FOLDER), str(TAGS)} for p in replaces):

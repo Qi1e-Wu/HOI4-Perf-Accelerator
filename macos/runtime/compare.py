@@ -89,12 +89,22 @@ def aggregate(group):
     return result
 
 
-def verify_ai_groups(controls, candidates):
+RULE_FIELDS = {
+    "ai": ("ai_filter", ("files", "rules", "warnings")),
+    "states": (
+        "state_index",
+        ("files", "states", "triggers", "decisions", "selected_states", "warnings"),
+    ),
+}
+
+
+def verify_rule_groups(controls, candidates, factor):
+    field, keys = RULE_FIELDS[factor]
     common = None
     sizes = {}
     for mode, group in [("control", controls), ("indexed", candidates)]:
         for r in group:
-            data = r.get("ai_filter", {})
+            data = r.get(field, {})
             hashes = [
                 data.get(k, "")
                 for k in (
@@ -111,17 +121,30 @@ def verify_ai_groups(controls, candidates):
                 or not has_counters(r)
                 or not all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
                 or hashes[1] == hashes[2]
-                or not 1 <= data["files"] <= data["rules"]
+                or "probe" in data
+                or any(type(data.get(k)) is not int or data[k] < 1 for k in keys if k != "warnings")
+                or (factor == "ai" and data["files"] > data["rules"])
+                or (
+                    factor == "states"
+                    and (
+                        data["files"] != 2
+                        or not data["triggers"]
+                        <= data["selected_states"]
+                        <= data["states"] * data["triggers"]
+                    )
+                )
+                or type(data.get("warnings")) is not int
                 or data["warnings"] < 0
+                or type(data.get("layer_bytes")) is not int
                 or data["layer_bytes"] <= 0
             ):
-                raise ValueError("missing or invalid AI filter evidence")
-            key = (hashes, data["files"], data["rules"], data["warnings"])
+                raise ValueError("missing or invalid rule experiment evidence")
+            key = (hashes, *(data[k] for k in keys))
             if common is None:
                 common = key
             if common != key or sizes.setdefault(mode, data["layer_bytes"]) != data["layer_bytes"]:
-                raise ValueError("AI source, layer, engine load or warnings changed")
-    if sizes["indexed"] <= sizes["control"]:
+                raise ValueError("rule source, layer, engine load or warnings changed")
+    if factor == "ai" and sizes["indexed"] <= sizes["control"]:
         raise ValueError("AI filter layer is missing")
 
 
@@ -129,9 +152,12 @@ def compare(controls, candidates, factor="icons"):
     if not controls or len(controls) != len(candidates):
         raise ValueError("provide equal nonempty groups")
     all_runs = controls + candidates
-    if factor == "ai":
-        verify_ai_groups(controls, candidates)
-    elif factor not in ("icons", "threads") or any("ai_filter" in r for r in all_runs):
+    for name, (field, _) in RULE_FIELDS.items():
+        if factor != name and any(field in r for r in all_runs):
+            raise ValueError("mixed rule experiments")
+    if factor in RULE_FIELDS:
+        verify_rule_groups(controls, candidates, factor)
+    elif factor not in ("icons", "threads"):
         raise ValueError("unexpected experiment factor")
     if len({has_counters(r) for r in all_runs}) != 1:
         raise ValueError("mix of runs with and without counters")
@@ -212,8 +238,9 @@ def compare(controls, candidates, factor="icons"):
             "at_war": load["save"]["at_war"],
             "world": load["save"]["world"],
         }
-    if factor == "ai":
-        result["ai_filter"] = {k: before["ai_filter"][k] for k in ("files", "rules", "warnings")}
+    if factor in RULE_FIELDS:
+        field, keys = RULE_FIELDS[factor]
+        result[field] = {k: before[field][k] for k in keys}
     if "median_cpu_s" in base:
         result["cpu_time_saved_percent"] = round(
             100 * (1 - alt["median_cpu_s"] / base["median_cpu_s"]), 3
@@ -225,7 +252,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", type=Path, nargs="+", required=True)
     parser.add_argument("--candidate", type=Path, nargs="+", required=True)
-    parser.add_argument("--factor", choices=["icons", "threads", "ai"], default="icons")
+    parser.add_argument("--factor", choices=["icons", "threads", *RULE_FIELDS], default="icons")
     args = parser.parse_args()
     try:
         print(

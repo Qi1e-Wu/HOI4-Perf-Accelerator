@@ -18,6 +18,7 @@ import evidence
 import install
 import pressure
 import replay
+import state_overlay
 
 GAME = Path.home() / "Library/Application Support/Steam/steamapps/common/Hearts of Iron IV"
 DAY = re.compile(rb"^\[\d+:\d+:\d+\]\[(\d+)\.(\d+)\.(\d+)\.(\d+)\]: MAC_TEST_V1 day\r?$", re.M)
@@ -159,11 +160,14 @@ def run(args):
             raise ValueError("expected one save_as_binary preference")
         settings.write_text(text)
     seed = replay.copy_seed(args.seed.resolve(), dest, meter_hash) if args.seed else None
-    if args.ai_filter:
+    if args.ai_filter or args.state_index:
         order = json.loads((dest / "dlc_load.json").read_text())["enabled_mods"]
         if order[-1] != METER:
-            raise ValueError("AI experiment needs the clock last")
-        layer = ai_overlay.prepare(dest, order[:-1], args.ai_filter)
+            raise ValueError("a rule experiment needs the clock last")
+        overlay = ai_overlay if args.ai_filter else state_overlay
+        if args.state_index == "probe" and seed["start"][:3] != [2020, 2, 1]:
+            raise ValueError("state probe needs a 1 February 2020 autosave")
+        layer = overlay.prepare(dest, order[:-1], args.ai_filter or args.state_index)
     settings_hash = hashlib.sha256((dest / "settings.txt").read_bytes()).hexdigest()
     command = [
         str(GAME / "hoi4.app/Contents/MacOS/hoi4"),
@@ -250,8 +254,9 @@ def run(args):
     }
     try:
         if status == "complete" and child.returncode == 0 and result["isolated"]:
-            if args.ai_filter:
-                result["ai_filter"] = ai_overlay.verify(dest, order[:-1], layer)
+            if args.ai_filter or args.state_index:
+                key = "ai_filter" if args.ai_filter else "state_index"
+                result[key] = overlay.verify(dest, order[:-1], layer)
             if observer:
                 result.update(counters.summarize(samples))
             if args.make_seed:
@@ -310,7 +315,13 @@ if __name__ == "__main__":
         action="store_true",
         help="sample simulation CPU time and physical footprint on each day (native ARM64 Python)",
     )
-    parser.add_argument(
+    rules = parser.add_mutually_exclusive_group()
+    rules.add_argument(
+        "--state-index",
+        choices=state_overlay.MODES,
+        help="compare TFR state indexes or run paired February 2020 rule probes",
+    )
+    rules.add_argument(
         "--ai-filter",
         choices=ai_overlay.MODES,
         help="compare original and filtered TFR AI strategies in a seeded private replay",
@@ -340,8 +351,10 @@ if __name__ == "__main__":
         args.days = 35
     if args.ai_filter in ai_probe.MODES and args.days > 30:
         parser.error("limit probes to at most 30 days")
-    if args.ai_filter and not (args.seed and args.counters):
-        parser.error("--ai-filter needs --seed and --counters")
+    if args.state_index == "probe" and not 4 <= args.days <= 7:
+        parser.error("use 4 to 7 days for the February 2020 map probe")
+    if (args.ai_filter or args.state_index) and not (args.seed and args.counters):
+        parser.error("rule experiments need --seed and --counters")
     if args.counters and not args.days:
         parser.error("--counters needs --days")
     if (args.seed or args.make_seed) and (args.icons or not args.days):
