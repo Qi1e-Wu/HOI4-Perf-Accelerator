@@ -5,12 +5,12 @@
     <key>CFBundleIdentifier</key><string>io.github.qi1e-wu.hoi4warmup</string>
     <key>CFBundleName</key><string>HOI4 Warmup</string>
     <key>CFBundleExecutable</key><string>HOI4 Warmup</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSDocumentsFolderUsageDescription</key>
-    <string>读取 HOI4 启用的创意工坊模组列表和语言设置，以便只预热相关资源。</string>
+    <string>读取 HOI4 启用的模组和语言设置以预热资源，并用启动日志显示耗时和模组状态。</string>
 </dict>
 </plist>

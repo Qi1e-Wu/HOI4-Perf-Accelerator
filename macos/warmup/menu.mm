@@ -39,6 +39,18 @@ static NSDictionary* report(const Result& result) {
     };
 }
 
+static NSDictionary* lastBootReport() {
+    const auto boot = last_boot(default_paths());
+    if (!boot.startup_ms) return @{};
+    return @{
+        @"startedAt" : @(boot.unix_seconds),
+        @"startupMs" : @(boot.startup_ms),
+        @"activeMods" : @(boot.mods),
+        @"runtimeModLoaded" : @(boot.loaded),
+        @"runtimeMapMarker" : @(boot.map_marker)
+    };
+}
+
 static void printJson(NSDictionary* data) {
     NSData* bytes = [NSJSONSerialization dataWithJSONObject:data
                                                     options:NSJSONWritingPrettyPrinted
@@ -54,6 +66,8 @@ static void printJson(NSDictionary* data) {
     NSStatusItem* _item;
     NSMenuItem* _state;
     NSMenuItem* _last;
+    NSMenuItem* _startup;
+    NSMenuItem* _runtime;
     NSMenuItem* _login;
     NSMenuItem* _pause;
     NSMenuItem* _manual;
@@ -90,6 +104,21 @@ static void printJson(NSDictionary* data) {
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
     [self refresh];
+    const auto boot = last_boot(_paths);
+    _runtime.hidden = !boot.startup_ms;
+    if (!boot.startup_ms) {
+        _startup.title = @"默认目录 · 暂无完整启动记录";
+        return;
+    }
+    auto* stamp = [NSDate dateWithTimeIntervalSince1970:boot.unix_seconds];
+    auto* when = [NSDateFormatter localizedStringFromDate:stamp
+                                               dateStyle:NSDateFormatterShortStyle
+                                               timeStyle:NSDateFormatterShortStyle];
+    _startup.title = [NSString stringWithFormat:@"默认目录 %@ · 启动 %.2f 秒 · %u 个模组", when,
+                                               boot.startup_ms / 1000.0, boot.mods];
+    _runtime.title = !boot.loaded     ? @"地图图标优化 · 未加载"
+                     : boot.map_marker ? @"地图图标优化 · 已加载，已记录开局"
+                                       : @"地图图标优化 · 已加载，未见开局记录";
 }
 
 - (void)toggleLogin:(id)sender {
@@ -188,6 +217,10 @@ static void printJson(NSDictionary* data) {
     _state.enabled = NO;
     _last = [self add:@"尚未预热" action:NULL];
     _last.enabled = NO;
+    _startup = [self add:@"默认目录 · 读取启动记录" action:NULL];
+    _startup.enabled = NO;
+    _runtime = [self add:@"地图图标优化" action:NULL];
+    _runtime.enabled = NO;
     [self showResult:[NSUserDefaults.standardUserDefaults dictionaryForKey:@"lastRun"]];
     [_item.menu addItem:NSMenuItem.separatorItem];
     _manual = [self add:@"立即预热一次" action:@selector(warm:)];
@@ -251,6 +284,7 @@ int main(int argc, const char** argv) {
         if (argc == 2 && !strcmp(argv[1], "--status")) {
             auto* defaults = NSUserDefaults.standardUserDefaults;
             printJson(@{
+                @"lastDefaultBoot" : lastBootReport(),
                 @"login" : loginState(),
                 @"loginAtLaunch" : [defaults stringForKey:@"loginAtLaunch"] ?: @"",
                 @"loginError" : [defaults stringForKey:@"loginError"] ?: @"",

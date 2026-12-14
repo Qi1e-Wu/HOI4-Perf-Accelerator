@@ -2,6 +2,8 @@
 #include "reader.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <string_view>
 #include <fcntl.h>
 #include <memory>
 #include <set>
@@ -212,6 +214,89 @@ class Reader {
     }
 };
 } // namespace
+
+namespace {
+std::string recent_text(const fs::path& path, const timespec& launch) {
+    File file(path);
+    const auto& m = file.info.st_mtimespec;
+    if (file.fd < 0 || file.info.st_size <= 0 || m.tv_sec < launch.tv_sec ||
+        (m.tv_sec == launch.tv_sec && m.tv_nsec < launch.tv_nsec))
+        return {};
+    // Only parse complete records from the newest part of the file.
+    const auto count = std::min<off_t>(file.info.st_size, 512 * 1024);
+    std::string text(count, '\0');
+    if (pread(file.fd, text.data(), count, file.info.st_size - count) != count) return {};
+    if (count != file.info.st_size) {
+        auto first = text.find('\n');
+        if (first == std::string::npos) return {};
+        text.erase(0, first + 1);
+    }
+    return text;
+}
+
+template <typename Fn>
+void records(std::string_view text, Fn callback) {
+    while (!text.empty()) {
+        const auto end = text.find('\n');
+        if (end == text.npos) return;
+        auto line = text.substr(0, end);
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        text.remove_prefix(end + 1);
+        const auto sep = line.find("]: ");
+        if (line.starts_with('[') && sep != line.npos)
+            callback(line.substr(sep + 3));
+    }
+}
+
+bool parse_count(std::string_view value, unsigned& out) {
+    const auto end = value.data() + value.size();
+    auto [next, error] = std::from_chars(value.data(), end, out);
+    return error == std::errc{} && next == end;
+}
+} // namespace
+
+BootSummary last_boot(const Paths& paths) {
+    const auto logs = paths.documents / "logs";
+    File revision(logs / "code_revisions.log");
+    if (revision.fd < 0 || revision.info.st_size <= 0) return {};
+    const auto launch = revision.info.st_mtimespec;
+    BootSummary result;
+    result.unix_seconds = launch.tv_sec;
+    unsigned count = 0, mods = 0, loaded = 0, starts = 0, counts = 0;
+    records(recent_text(logs / "system.log", launch), [&](std::string_view line) {
+        constexpr std::string_view prefix = "Active Mod Count: ";
+        if (line.starts_with(prefix) && parse_count(line.substr(prefix.size()), count))
+            ++counts;
+        if (line.starts_with("Active Mod: ")) ++mods;
+        if (line == "Active Mod: HOI4 Mac Runtime") ++loaded;
+    });
+    records(recent_text(logs / "setup.log", launch), [&](std::string_view line) {
+        constexpr std::string_view prefix = "Startup time: ";
+        if (line.starts_with(prefix) && line.ends_with("ms") &&
+            parse_count(line.substr(prefix.size(), line.size() - prefix.size() - 2),
+                        result.startup_ms))
+            ++starts;
+    });
+    if (starts != 1 || !result.startup_ms || counts != 1 || mods != count || loaded > 1) return {};
+    result.mods = mods;
+    result.loaded = loaded == 1;
+    const auto game = recent_text(logs / "game.log", launch);
+    const auto entry = game.rfind("[[ Launching SINGLEPLAYER-game ]]");
+    if (result.loaded && entry != game.npos) {
+        unsigned checks = 0;
+        records(std::string_view(game).substr(entry), [&](std::string_view line) {
+            if (line == "MAC_RUNTIME_V2 map_start") ++checks;
+        });
+        result.map_marker = checks == 1;
+    }
+    // A restart concurrent with this read invalidates the entire summary.
+    File again(logs / "code_revisions.log");
+    if (again.fd < 0 || again.info.st_ino != revision.info.st_ino ||
+        again.info.st_mtimespec.tv_sec != launch.tv_sec ||
+        again.info.st_mtimespec.tv_nsec != launch.tv_nsec)
+        return {};
+    return result;
+}
 
 Paths default_paths() {
     fs::path home(NSHomeDirectory().fileSystemRepresentation);

@@ -52,6 +52,15 @@ struct Session {
     }
 };
 
+struct BootSummary {
+    std::int64_t unix_seconds = 0;
+    unsigned startup_ms = 0, mods = 0;
+    bool loaded = false, map_marker = false;
+};
+
+// Most recent default-profile log set, independent of helper launch events.
+// A script marker alone does not verify a graphics assignment or a speedup.
+BootSummary last_boot(const Paths& paths);
 Paths default_paths();
 Result read_assets(const Paths& paths, const std::atomic_bool& cancelled, Limits limits = {});
 } // namespace hoi4::warmup

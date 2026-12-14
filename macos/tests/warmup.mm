@@ -31,6 +31,35 @@ void sessions(const Paths& paths) {
     CHECK(s.enter(paths, game, 123, 0)); // PID reuse after termination
 }
 
+void startup_reports(const Paths& paths) {
+    const auto logs = paths.documents / "logs";
+    CHECK(!last_boot(paths).startup_ms);
+    write_file(logs / "code_revisions.log", "build\n");
+    const std::string prefix = "[00:00:00][no_game_date]: ";
+    const auto menu = prefix + "Active Mod Count: 1\r\n" + prefix + "Active Mod: ";
+    write_file(logs / "system.log", menu + "other\r\n");
+    write_file(logs / "setup.log", std::string(600000, 'x') + "\n" + prefix +
+                                       "Startup time: 58341ms\r\n");
+    auto boot = last_boot(paths);
+    CHECK(boot.startup_ms == 58341 && boot.mods == 1 && !boot.loaded && !boot.map_marker);
+    write_file(logs / "system.log", menu + "HOI4 Mac Runtime\n");
+    CHECK(last_boot(paths).loaded && !last_boot(paths).map_marker);
+    const std::string launch = "\t\t[[ Launching SINGLEPLAYER-game ]]\r\n";
+    const std::string entry = "[00:01:12][2020.01.01.01]: MAC_RUNTIME_V2 map_start\r\n";
+    write_file(logs / "game.log", launch + entry);
+    CHECK(last_boot(paths).map_marker);
+    write_file(logs / "game.log", launch + entry + launch);
+    CHECK(!last_boot(paths).map_marker);
+    write_file(logs / "game.log", launch + entry + entry);
+    CHECK(!last_boot(paths).map_marker);
+    write_file(logs / "system.log", menu + "HOI4 Mac Runtime\n" + prefix + "Active Mod: extra\n");
+    CHECK(!last_boot(paths).startup_ms);
+    write_file(logs / "system.log", menu + "HOI4 Mac Runtime\n");
+    fs::last_write_time(logs / "code_revisions.log", fs::file_time_type::clock::now() +
+                                                       std::chrono::hours(1));
+    CHECK(!last_boot(paths).startup_ms);
+}
+
 void playset(const Paths& paths) {
     const std::atomic_bool running{false};
     CHECK(read_assets(paths, running).reason == "game not found");
@@ -86,6 +115,7 @@ int main() {
     const auto root = fs::canonical(path);
     const Paths paths{root / "steamapps", root / "documents"};
     sessions(paths);
+    startup_reports(paths);
     playset(paths);
     fs::remove_all(root);
 }
