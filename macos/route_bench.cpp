@@ -99,13 +99,14 @@ void bench(const Railway& map, uint32_t n, int repeats) {
 
 // Every round changes all destinations. A zero period means constant link
 // costs. Otherwise alter one directed link at that interval, in place.
-void changing(Railway map, uint32_t n, int rounds) {
-    const auto count = map.stations.size();
+void changing(const Railway& original_map, uint32_t n, int rounds) {
+    const auto count = original_map.stations.size();
     const auto origins = std::min<std::size_t>(20, count);
     std::vector<Request> work(n);
     std::vector<Distance> expected(n), actual(n);
-    std::puts("stations,nodes,origins,queries,period,round,grouped_us,cached_us,searches,reused,row_bytes");
+    std::puts("stations,nodes,origins,queries,period,round,grouped_us,cached_us,searches,reused,row_bytes,invalidated,proven");
     for (int period : {0, 10, 1}) {
+        Railway map = original_map;  // Keep edits in each scenario independent.
         Solver plain;
         OriginCache cache;
         Stats base;
@@ -137,14 +138,14 @@ void changing(Railway map, uint32_t n, int rounds) {
                 original = timed(solve);
                 optimized = timed(lookup);
             }
-            const int age = period ? (round % period) : round;
-            const auto expected_bytes = age ? origins * map.nodes * sizeof(std::uint64_t) : 0;
-            if (actual != expected || rows.searches != (age < 2 ? origins : 0) ||
-                rows.reused_requests != (age < 2 ? 0 : n) || rows.row_bytes != expected_bytes)
+            if (actual != expected || rows.searches > origins ||
+                (round < 2 && rows.reused_requests) || (!rows.searches && rows.reused_requests != n) ||
+                (period == 0 && round >= 2 && rows.searches) ||
+                rows.row_bytes > origins * map.nodes * sizeof(std::uint64_t))
                 throw std::runtime_error("changing railway result mismatch");
-            std::printf("%zu,%u,%zu,%u,%d,%d,%.3f,%.3f,%u,%u,%zu\n", count, map.nodes, origins,
+            std::printf("%zu,%u,%zu,%u,%d,%d,%.3f,%.3f,%u,%u,%zu,%u,%u\n", count, map.nodes, origins,
                         n, period, round, original, optimized, rows.searches, rows.reused_requests,
-                        rows.row_bytes);
+                        rows.row_bytes, rows.invalidated, rows.proven);
         }
     }
 }

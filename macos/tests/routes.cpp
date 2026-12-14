@@ -129,6 +129,87 @@ void changing_targets() {
     CHECK(!s.row_bytes && s.searches == 3 && out == reference(n, links, q));
 }
 
+void directed_changes() {
+    // Three disconnected components. Compare every destination, not just the
+    // paths the previous batch happened to request.
+    std::vector<Link> links{{0, 1, 3}, {1, 2, 2}, {0, 2, 8}, {3, 4, 1}, {5, 6, 0}, {6, 5, 0}};
+    std::vector<Request> work;
+    for (uint32_t from : {0u, 3u, 5u})
+        for (uint32_t to = 0; to < 7; ++to) work.push_back({from, to});
+    std::vector<Distance> out(work.size());
+    OriginCache cache;
+    RowStats stats;
+    auto run = [&](uint32_t invalid, uint32_t proven) {
+        CHECK(cache.solve(7, 7, links, work, out, stats));
+        CHECK(out == reference(7, links, work));
+        CHECK(stats.invalidated == invalid && stats.proven == proven);
+    };
+    run(0, 0);
+    run(0, 0);
+    links[2].cost = 6; // improves a nonoptimal link, no path changes
+    run(0, 3);
+    CHECK(!stats.searches);
+    links[2].cost = 5; // same cost, one fewer hop
+    run(1, 2);
+    CHECK(stats.searches == 1 && out[2].hops == 1);
+    links[2].cost = 12; // remove a tight link
+    run(1, 2);
+    CHECK(out[2].hops == 2);
+    links[2] = {2, 4, 1}; // a previously unreachable vertex becomes reachable
+    run(1, 2);
+    CHECK(out[4].cost == 6);
+    links[2] = {4, 6, 0}; // deletion affects 0, insertion affects 3
+    run(2, 1);
+    CHECK(out[4].cost == -1 && out[7 + 6].cost == 1);
+    links[0].cost = 0;
+    links[3].cost = 3;
+    links[4].cost = 1;
+    run(3, 0);
+    CHECK(!stats.row_bytes);
+    links[4].cost = 0;
+    run(0, 0);
+    CHECK(!stats.row_bytes); // do not thrash after all paths changed
+    run(0, 0);
+    CHECK(stats.row_bytes && stats.searches == 3);
+    links.resize(40, {4, 4, 0});
+    run(3, 0);
+    run(0, 0);
+    for (auto& e : links) ++e.cost;
+    run(3, 0);
+    CHECK(!stats.row_bytes);
+}
+
+void differential_edits() {
+    std::mt19937 rng(439511);
+    for (uint32_t test = 0; test < 160; ++test) {
+        OriginCache cache;
+        RowStats stats;
+        const uint32_t n = 2 + rng() % 15;
+        const auto point = [&] { return static_cast<uint32_t>(rng() % n); };
+        const auto weight = [&] { return rng() % 12 ? static_cast<uint32_t>(rng() % 9) : UINT32_MAX; };
+        std::vector<Link> links;
+        for (uint32_t e = 0; e < n * 3; ++e) links.push_back({point(), point(), weight()});
+        std::vector<Request> work;
+        for (uint32_t a = 0; a < n; ++a)
+            for (uint32_t b = 0; b < n; ++b) work.push_back({a, b});
+        std::vector<Distance> out(work.size());
+        for (uint32_t step = 0; step < 24; ++step) {
+            if (step >= 2 && step % 5) {
+                const auto changes = 1 + rng() % 6;
+                for (uint32_t j = 0; j < changes; ++j) {
+                    auto& e = links[rng() % links.size()];
+                    if (rng() % 2) e.cost = weight();
+                    else e = {point(), point(), weight()};
+                }
+            }
+            std::shuffle(work.begin(), work.end(), rng);
+            CHECK(cache.solve(test, n, links, work, out, stats));
+            CHECK(out == reference(n, links, work));
+            CHECK(stats.reused_requests + n * stats.searches == n * n);
+        }
+    }
+}
+
 void hard_limit() {
     constexpr uint32_t n = 65536;
     constexpr auto limit = OriginCache::max_bytes;
@@ -209,5 +290,7 @@ int main() {
     changing_targets();
     largest_path();
     hard_limit();
+    directed_changes();
+    differential_edits();
     random_graphs();
 }

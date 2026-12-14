@@ -1,5 +1,6 @@
 #include "routes.hpp"
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -136,6 +137,24 @@ Distance unpack(std::uint64_t encoded) noexcept {
     if (encoded == unreachable) return {};
     return {static_cast<std::int64_t>(encoded >> 16), static_cast<uint32_t>(encoded & UINT16_MAX)};
 }
+
+// A full row labels every reachable vertex with its (cost, hops). If changing
+// an edge cannot remove a tight edge of this row and adds no improvement to
+// any label, all old optimal paths survive and no new path can beat them.
+// Check all edits against the SAME old labels, including previously unreachable
+// vertices. Equal-cost routes with fewer hops count as improvements.
+bool affects(const std::uint64_t* row, Link before, Link after) noexcept {
+    const auto old_from = unpack(row[before.from]);
+    if (old_from.cost >= 0 &&
+        Distance{old_from.cost + before.cost, old_from.hops + 1} == unpack(row[before.to]))
+        return true;
+    const auto from = unpack(row[after.from]);
+    if (from.cost < 0) return false;
+    const auto to = unpack(row[after.to]);
+    const auto candidate = from.cost + after.cost;
+    return to.cost < 0 || candidate < to.cost ||
+           (candidate == to.cost && from.hops + 1 < to.hops);
+}
 } // namespace
 
 void OriginCache::reset() noexcept {
@@ -166,19 +185,62 @@ bool OriginCache::solve(std::uint64_t session, uint32_t nodes, std::span<const L
         return grouped();
     }
     try {
-        if (session != session_ || nodes != rows_.size() || !std::ranges::equal(links, links_)) {
+        const bool same_world = session == session_ && nodes == rows_.size();
+        if (same_world && std::ranges::equal(links, links_)) {
+            wait_for_stability_ = false;
+        } else {
             if (std::any_of(links.begin(), links.end(), invalid)) return false;
-            // Release old rows before allocating new ones. Never retain a game pointer.
-            owners_.clear();
-            rows_.clear();
-            next_ = 0;
-            links_.assign(links.begin(), links.end());
-            owners_.reserve(capacity);
-            rows_.resize(nodes);
-            session_ = session;
-            // A new graph might only survive for one batch. Use early target
-            // stopping until we see the same graph again.
-            return grouped();
+            // Bound the per-row proof. Array reshaping, bulk edits and a change
+            // of session deliberately use the cold path, never a hash shortcut.
+            std::array<std::size_t, 32> changed{};
+            std::size_t count = 0;
+            bool cold = !same_world || links.size() != links_.size() || wait_for_stability_;
+            if (!cold) {
+                for (std::size_t i = 0; i < links.size(); ++i) {
+                    if (links[i] == links_[i]) continue;
+                    if (count == changed.size()) {
+                        cold = true;
+                        break;
+                    }
+                    changed[count++] = i;
+                }
+            }
+            if (cold) {
+                stats.invalidated = static_cast<uint32_t>(owners_.size());
+                owners_.clear();
+                rows_.clear();
+                next_ = 0;
+                links_.assign(links.begin(), links.end());
+                owners_.reserve(capacity);
+                rows_.resize(nodes);
+                session_ = session;
+                wait_for_stability_ = same_world;
+                return grouped();
+            }
+
+            if (next_) {
+                std::rotate(owners_.begin(), owners_.begin() + next_, owners_.end());
+                next_ = 0;
+            }
+            const auto edits = std::span{changed}.first(count);
+            const auto removed = std::erase_if(owners_, [&](uint32_t from) {
+                for (auto i : edits) {
+                    if (affects(rows_[from].get(), links_[i], links[i])) {
+                        rows_[from].reset();
+                        return true;
+                    }
+                }
+                return false;
+            });
+            stats.invalidated = static_cast<uint32_t>(removed);
+            stats.proven = static_cast<uint32_t>(owners_.size());
+            for (auto i : edits) links_[i] = links[i];
+            if (removed && owners_.empty()) {
+                // A single bridge change can invalidate every row. Do not keep
+                // rebuilding entire tables on a sequence of such changes.
+                wait_for_stability_ = true;
+                return grouped();
+            }
         }
         if (std::all_of(requests.begin(), requests.end(),
                         [&](auto q) { return rows_[q.from] != nullptr; })) {

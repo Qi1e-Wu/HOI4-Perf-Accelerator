@@ -51,6 +51,8 @@ struct RowStats {
     uint32_t searches = 0;
     uint32_t reused_requests = 0;
     uint32_t evictions = 0;
+    uint32_t invalidated = 0;
+    uint32_t proven = 0; // retained after checking a changed graph
     std::size_t row_bytes = 0;
 };
 
@@ -74,6 +76,7 @@ class OriginCache {
     std::vector<std::unique_ptr<std::uint64_t[]>> rows_;
     std::vector<uint32_t> owners_;
     uint32_t next_ = 0;
+    bool wait_for_stability_ = false;
 };
 
 } // namespace hoi4::routes
