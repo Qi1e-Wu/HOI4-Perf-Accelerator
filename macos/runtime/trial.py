@@ -18,6 +18,7 @@ import evidence
 import install
 import pressure
 import replay
+import rule_mod
 import state_overlay
 
 GAME = Path.home() / "Library/Application Support/Steam/steamapps/common/Hearts of Iron IV"
@@ -54,6 +55,16 @@ def prepare(source, dest, *, icons, meter, samples=None, hz=None):
     mods = manifest["enabled_mods"]
     if not isinstance(mods, list) or not isinstance(manifest["disabled_dlcs"], list):
         raise ValueError("invalid launcher manifest")
+    if rule_mod.REF in mods:
+        # These experiments always regenerate from the original Workshop
+        # sources. Never silently import a selected local rule package.
+        if (
+            mods[-1] != rule_mod.REF
+            or mods.count(rule_mod.REF) != 1
+            or not rule_mod.inspect(source)
+        ):
+            raise ValueError("invalid local rule package")
+        mods.remove(rule_mod.REF)
     if evidence.MOD_REF in mods:
         mods.remove(evidence.MOD_REF)
     if not all(isinstance(m, str) and re.fullmatch(r"mod/ugc_[0-9]+\.mod", m) for m in mods):
