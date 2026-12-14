@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <limits>
 #include <numeric>
+#include <utility>
 #include <new>
 
 #define __forceinline inline __attribute__((always_inline))
@@ -120,6 +121,127 @@ bool Solver::solve(std::uint64_t session, uint32_t nodes, std::span<const Link> 
         }
         return true;
     } catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+
+namespace {
+// A minimum-hop shortest path is simple, including for zero-cost cycles. At
+// most 65,535 edges of weight UINT32_MAX fit strictly below the 48-bit maximum.
+static_assert(max_nodes - 1 <= UINT16_MAX);
+static_assert(std::uint64_t{max_nodes - 1} * UINT32_MAX < (UINT64_MAX >> 16));
+constexpr auto unreachable = UINT64_MAX;
+
+Distance unpack(std::uint64_t encoded) noexcept {
+    if (encoded == unreachable) return {};
+    return {static_cast<std::int64_t>(encoded >> 16), static_cast<uint32_t>(encoded & UINT16_MAX)};
+}
+} // namespace
+
+void OriginCache::reset() noexcept {
+    *this = OriginCache{budget_};
+}
+
+bool OriginCache::solve(std::uint64_t session, uint32_t nodes, std::span<const Link> links,
+                        std::span<const Request> requests, std::span<Distance> output,
+                        RowStats& stats) {
+    stats = {};
+    if (!nodes || nodes > max_nodes || links.size() > max_edges ||
+        requests.size() > max_requests || output.size() != requests.size())
+        return false;
+    const auto invalid = [nodes](auto x) { return x.from >= nodes || x.to >= nodes; };
+    if (std::any_of(requests.begin(), requests.end(), invalid)) return false;
+
+    const auto bytes = nodes * sizeof(std::uint64_t);
+    const auto capacity = std::min<std::size_t>(nodes, budget_ / bytes);
+    const auto grouped = [&] {
+        Solver solver;
+        Stats plain;
+        const bool ok = solver.solve(session, nodes, links, requests, output, Method::by_origin, plain);
+        stats.searches = plain.searches;
+        return ok;
+    };
+    if (!capacity) {
+        reset();
+        return grouped();
+    }
+    try {
+        if (session != session_ || nodes != rows_.size() || !std::ranges::equal(links, links_)) {
+            if (std::any_of(links.begin(), links.end(), invalid)) return false;
+            // Release old rows before allocating new ones. Never retain a game pointer.
+            owners_.clear();
+            rows_.clear();
+            next_ = 0;
+            links_.assign(links.begin(), links.end());
+            owners_.reserve(capacity);
+            rows_.resize(nodes);
+            session_ = session;
+            // A new graph might only survive for one batch. Use early target
+            // stopping until we see the same graph again.
+            return grouped();
+        }
+        if (std::all_of(requests.begin(), requests.end(),
+                        [&](auto q) { return rows_[q.from] != nullptr; })) {
+            for (std::size_t i = 0; i < requests.size(); ++i)
+                output[i] = unpack(rows_[requests[i].from][requests[i].to]);
+            stats.reused_requests = static_cast<uint32_t>(requests.size());
+            stats.row_bytes = owners_.size() * bytes;
+            return true;
+        }
+
+        std::vector<Distance> result(requests.size());
+        std::vector<uint32_t> head(nodes, none), next(requests.size(), none);
+        std::size_t new_origins = 0;
+        // Consume all hits before any FIFO eviction. No output is published on failure.
+        for (uint32_t i = 0; i < requests.size(); ++i) {
+            const auto q = requests[i];
+            if (rows_[q.from]) {
+                result[i] = unpack(rows_[q.from][q.to]);
+                ++stats.reused_requests;
+            } else {
+                // A cold sweep larger than the cache would cycle through every
+                // slot with no reuse. Leave existing rows alone in that case.
+                if (head[q.from] == none && ++new_origins > capacity) {
+                    stats.reused_requests = 0;
+                    stats.row_bytes = owners_.size() * bytes;
+                    return grouped();
+                }
+                next[i] = head[q.from];
+                head[q.from] = i;
+            }
+        }
+        const auto graph = build(nodes, links);
+        CsrDijkstraScratch scratch;
+        scratch.EnsureCapacity(nodes);
+        for (uint32_t from = 0; from < nodes; ++from) {
+            if (head[from] == none) continue;
+            uint32_t epoch = 0;
+            if (!RunCsrDijkstraFrom(graph.View(), from, nullptr, 0, scratch, false, &epoch))
+                return false;
+            ++stats.searches;
+            auto& row = rows_[from];
+            if (owners_.size() < capacity) {
+                row = std::make_unique_for_overwrite<std::uint64_t[]>(nodes);
+                owners_.push_back(from);
+            } else {
+                row = std::move(rows_[owners_[next_]]);
+                owners_[next_] = from;
+                if (++next_ == capacity) next_ = 0;
+                ++stats.evictions;
+            }
+            for (uint32_t to = 0; to < nodes; ++to) {
+                row[to] = scratch.seen_epoch[to] == epoch && scratch.settled[to]
+                              ? (static_cast<std::uint64_t>(scratch.dist[to]) << 16) | scratch.hops[to]
+                              : unreachable;
+            }
+            for (auto i = head[from]; i != none; i = next[i])
+                result[i] = unpack(row[requests[i].to]);
+        }
+        stats.row_bytes = owners_.size() * bytes;
+        std::copy(result.begin(), result.end(), output.begin());
+        return true;
+    } catch (const std::bad_alloc&) {
+        reset();
         return false;
     }
 }

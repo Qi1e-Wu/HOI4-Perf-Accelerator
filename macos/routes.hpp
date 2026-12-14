@@ -1,5 +1,7 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -43,6 +45,35 @@ class Solver {
                              std::span<const Request> requests, std::span<Distance> output,
                              Method method, Stats& stats);
     void reset() noexcept;
+};
+
+struct RowStats {
+    uint32_t searches = 0;
+    uint32_t reused_requests = 0;
+    uint32_t evictions = 0;
+    std::size_t row_bytes = 0;
+};
+
+// For many changing destinations and a small, stable set of origins. One owner
+// per graph context. Store the full distance / hop-count table for each admitted
+// origin. The byte limit covers the rows, with separate bounded graph scratch.
+class OriginCache {
+  public:
+    static constexpr std::size_t max_bytes = 64u << 20;
+    explicit OriginCache(std::size_t budget = max_bytes) noexcept
+        : budget_(budget > max_bytes ? max_bytes : budget) {}
+    [[nodiscard]] bool solve(std::uint64_t session, uint32_t nodes, std::span<const Link> links,
+                             std::span<const Request> requests, std::span<Distance> output,
+                             RowStats& stats);
+    void reset() noexcept;
+
+  private:
+    std::size_t budget_;
+    std::uint64_t session_ = 0;
+    std::vector<Link> links_;
+    std::vector<std::unique_ptr<std::uint64_t[]>> rows_;
+    std::vector<uint32_t> owners_;
+    uint32_t next_ = 0;
 };
 
 } // namespace hoi4::routes

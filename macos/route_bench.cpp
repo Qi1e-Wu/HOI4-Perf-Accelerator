@@ -96,12 +96,66 @@ void bench(const Railway& map, uint32_t n, int repeats) {
         }
     }
 }
+
+// Every round changes all destinations. A zero period means constant link
+// costs. Otherwise alter one directed link at that interval, in place.
+void changing(Railway map, uint32_t n, int rounds) {
+    const auto count = map.stations.size();
+    const auto origins = std::min<std::size_t>(20, count);
+    std::vector<Request> work(n);
+    std::vector<Distance> expected(n), actual(n);
+    std::puts("stations,nodes,origins,queries,period,round,grouped_us,cached_us,searches,reused,row_bytes");
+    for (int period : {0, 10, 1}) {
+        Solver plain;
+        OriginCache cache;
+        Stats base;
+        RowStats rows;
+        for (int round = 0; round < rounds; ++round) {
+            if (period && round && !(round % period))
+                map.links[(round * 23u) % map.links.size()].cost += 1;
+            for (uint32_t i = 0; i < n; ++i) {
+                work[i] = {map.stations[i % origins * count / origins],
+                           map.stations[(i * 7919u + 101u + round) % count]};
+            }
+            const auto timed = [](auto run) {
+                const auto start = std::chrono::steady_clock::now();
+                if (!run()) throw std::runtime_error("railway calculation failed");
+                return std::chrono::duration<double, std::micro>(
+                           std::chrono::steady_clock::now() - start).count();
+            };
+            const auto solve = [&] {
+                return plain.solve(1, map.nodes, map.links, work, expected, Method::by_origin, base);
+            };
+            const auto lookup = [&] {
+                return cache.solve(1, map.nodes, map.links, work, actual, rows);
+            };
+            double original, optimized;
+            if (round % 2) {
+                optimized = timed(lookup);
+                original = timed(solve);
+            } else {
+                original = timed(solve);
+                optimized = timed(lookup);
+            }
+            const int age = period ? (round % period) : round;
+            const auto expected_bytes = age ? origins * map.nodes * sizeof(std::uint64_t) : 0;
+            if (actual != expected || rows.searches != (age < 2 ? origins : 0) ||
+                rows.reused_requests != (age < 2 ? 0 : n) || rows.row_bytes != expected_bytes)
+                throw std::runtime_error("changing railway result mismatch");
+            std::printf("%zu,%u,%zu,%u,%d,%d,%.3f,%.3f,%u,%u,%zu\n", count, map.nodes, origins,
+                        n, period, round, original, optimized, rows.searches, rows.reused_requests,
+                        rows.row_bytes);
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--check") {
         std::istringstream sample("\xEF\xBB\xBF" "2 3 3 4 5\r\n1 2 4 6 # comment\n3 2 9 10\n");
-        bench(read_map(sample), 100, 2);
+        const auto small = read_map(sample);
+        bench(small, 100, 2);
+        changing(small, 100, 12);
         for (auto bad : {"", "1 4 2", "2 2 1 2 3", "1 2 1 65536", "2 -1 1 2"}) {
             std::istringstream file(bad);
             try {
@@ -112,8 +166,13 @@ int main(int argc, char** argv) try {
         }
         return 0;
     }
+    if (argc == 3 && std::string_view(argv[1]) == "--changing") {
+        std::ifstream file(argv[2]);
+        changing(read_map(file), 2500, 60);
+        return 0;
+    }
     if (argc != 2) {
-        std::fputs("usage: hoi4_rail_bench PATH_TO_RAILWAYS_TXT | --check\n", stderr);
+        std::fputs("usage: hoi4_rail_bench [--changing] PATH_TO_RAILWAYS_TXT | --check\n", stderr);
         return 2;
     }
     std::ifstream file(argv[1]);

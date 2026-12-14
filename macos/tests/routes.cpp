@@ -70,6 +70,98 @@ void transitions() {
     CHECK(solver.solve(2, 1, {}, {}, {}, Method::remember, stats));
 }
 
+void changing_targets() {
+    constexpr uint32_t n = 6;
+    constexpr auto budget = 2 * n * sizeof(std::uint64_t);
+    OriginCache cache(budget);
+    RowStats s;
+    std::vector<Link> links{{0, 1, 3}, {1, 3, 0}, {1, 0, 0}, {3, 5, 10}, {5, 4, 2}};
+    std::vector<Request> q{{0, 2}, {1, 0}, {0, 1}};
+    std::vector<Distance> out(q.size());
+    auto check = [&](uint32_t id, uint32_t searches, uint32_t reused) {
+        CHECK(cache.solve(id, n, links, q, out, s));
+        CHECK(out == reference(n, links, q));
+        CHECK(s.searches == searches && s.reused_requests == reused && s.row_bytes <= budget);
+    };
+    check(1, 2, 0);
+    CHECK(!s.row_bytes); // newly changed graph stays on the grouped path
+    check(1, 2, 0);
+    CHECK(s.row_bytes == budget);
+    q = {{1, 5}, {0, 4}, {0, 4}};
+    check(1, 0, 3); // different order, new destinations and duplicate queries
+    q = {{3, 5}, {0, 1}, {1, 4}};
+    check(1, 1, 2); // read origin 0 before eviction
+    CHECK(s.evictions == 1);
+    q = {{3, 5}, {0, 1}, {4, 4}};
+    check(1, 2, 1);
+    CHECK(s.evictions == 2);
+    q = {{0, 4}, {0, 1}, {0, 0}};
+    check(1, 0, 3);
+    links[0].cost = UINT32_MAX;
+    check(1, 1, 0);
+    links[1].to = 4;
+    check(1, 1, 0);
+    links.pop_back();
+    check(1, 1, 0);
+    check(2, 1, 0);
+    check(2, 1, 0);
+    check(2, 0, 3);
+    cache.reset();
+    check(2, 1, 0);
+    check(2, 1, 0);
+    const auto saved = out;
+    q.back().to = n;
+    CHECK(!cache.solve(2, n, links, q, out, s) && saved == out);
+    q.back().to = 0;
+    links[1].to = n;
+    CHECK(!cache.solve(2, n, links, q, out, s) && saved == out);
+    links[1].to = 4;
+    check(2, 0, 3);
+    CHECK(cache.solve(2, n + 1, links, q, out, s) && s.searches == 1);
+    CHECK(cache.solve(2, n, {}, {}, {}, s));
+    q = {{0, 1}, {1, 2}, {2, 3}};
+    for (int i = 0; i < 3; ++i) {
+        check(2, 3, 0);
+        CHECK(!s.row_bytes && !s.evictions);
+    }
+    OriginCache disabled(n * sizeof(std::uint64_t) - 1);
+    CHECK(disabled.solve(1, n, links, q, out, s));
+    CHECK(!s.row_bytes && s.searches == 3 && out == reference(n, links, q));
+}
+
+void hard_limit() {
+    constexpr uint32_t n = 65536;
+    constexpr auto limit = OriginCache::max_bytes;
+    std::array<Request, limit / (sizeof(std::uint64_t) * n)> q{};
+    for (uint32_t i = 0; i < q.size(); ++i) q[i] = {i, i};
+    std::array<Distance, q.size()> out;
+    OriginCache cache(2 * limit);
+    RowStats stats;
+    for (int i = 0; i < 2; ++i) CHECK(cache.solve(1, n, {}, q, out, stats));
+    CHECK(stats.row_bytes == limit && !stats.evictions);
+    for (auto d : out) CHECK(d.cost == 0 && d.hops == 0);
+    q.back() = {n - 1, 0};
+    CHECK(cache.solve(1, n, {}, q, out, stats));
+    CHECK(stats.row_bytes == limit && stats.evictions == 1);
+    CHECK(stats.reused_requests == q.size() - 1 && out.back().cost == -1);
+}
+
+void largest_path() {
+    constexpr uint32_t n = 65536;
+    std::vector<Link> links;
+    for (uint32_t i = 1; i < n; ++i) links.push_back({i - 1, i, UINT32_MAX});
+    std::array<Request, 2> q{{{0, n - 1}, {n - 1, 0}}};
+    std::array<Distance, 2> out;
+    OriginCache cache;
+    RowStats s;
+    for (int i = 0; i < 3; ++i) {
+        CHECK(cache.solve(3, n, links, q, out, s));
+        CHECK(out[0].cost == std::int64_t{n - 1} * UINT32_MAX && out[0].hops == n - 1);
+        CHECK(out[1].cost == -1 && out[1].hops == 0);
+        CHECK(s.searches == (i == 2 ? 0u : 2u));
+    }
+}
+
 void random_graphs() {
     std::mt19937 rng(93215);
     Solver solver;
@@ -95,11 +187,27 @@ void random_graphs() {
         std::fill(out.begin(), out.end(), Distance{});
         CHECK(solver.solve(i, n, links, requests, out, Method::remember, stats));
         CHECK(stats.hit && out == oracle);
+        const auto limit = (rng() % (n + 1)) * n * sizeof(std::uint64_t);
+        OriginCache cache(limit);
+        RowStats rows;
+        for (int round = 0; round < 5; ++round) {
+            for (auto& q : requests) {
+                q.to = id();
+                if (round == 2) q.from = id();
+            }
+            if (round == 3 && !links.empty()) links.back().cost ^= 1;
+            CHECK(cache.solve(i, n, links, requests, out, rows));
+            CHECK(rows.row_bytes <= limit);
+            CHECK(out == reference(n, links, requests));
+        }
     }
 }
 } // namespace
 
 int main() {
     transitions();
+    changing_targets();
+    largest_path();
+    hard_limit();
     random_graphs();
 }
