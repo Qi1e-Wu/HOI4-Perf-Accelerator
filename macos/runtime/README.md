@@ -79,3 +79,27 @@ python3 -B compare.py --factor threads --control "$runs/default/report.json" \
 - `total_s` 为现实中等了多少秒，`cpu_s` 为所有线程累计使用的 CPU 秒数，包括用户态和系统态。例如 60 秒里消耗 240 个 CPU 秒，平均相当于 4 个忙碌核心。游戏渲染线程也计入。
 - `time_saved_percent` 和 `cpu_time_saved_percent` 分开报告。降低 CPU 用量同时延长过日时间的候选不应作为提速方案。
 - `max_sampled_footprint_mib` 是每日采样中最大的游戏进程物理内存负担，包含引擎自身。它可能漏掉短暂峰值，不能单凭两轮差值证明优化的额外内存一定小于 2 GiB。缓存本身仍需单独限制。
+
+### TFR 的 AI 策略预筛选
+
+只在临时测试播放集里启用。游戏随附的 `common/ai_strategy/_documentation.md` 把 `allowed` 定义为策略第一层筛选。下例中只有 AAA 才可能满足 `enable`。生成器把这个必要条件交给引擎提前过滤，同时保留完整的原始条件。日期、战争状态和其他可变值依旧实时计算。
+
+```text
+allowed = { tag = AAA }
+enable = { tag = AAA date > 2030.1.1 }
+```
+
+当前仅支持以 The Fire Rises 开头的本地创意工坊播放集。依次读取模组，后加载的同路径文件覆盖早先文件。只接受启用条件首项为固定三字母国家代码、代码在国家表中、策略名唯一且有明确终止条件的策略。不提取 `original_tag`、变量、作用域、否定分支或组合条件中的代码，不替换原有 `allowed`。不识别的语法或目录结构会中止实验。国家筛选由游戏本身管理，不跨局缓存战争状态。动态国家和内战仍需实测。
+
+两组都在隔离目录的计时 Mod 中写入相同路径的文件。对照组写入未经修改的字节，实验组添加筛选。原始创意工坊和个人播放集保持不变。每次从当前文件重新生成，限制单个输入 1 MiB、总计 4 MiB。生成文件只供本地测试，别上传或长期启用，模组更新后重新生成。
+
+```sh
+# 使用上文 --make-seed 生成的独立档
+python3 -B trial.py "$runs/a" --seed "$runs/seed" --days 60 --counters --ai-filter control
+python3 -B trial.py "$runs/b" --seed "$runs/seed" --days 60 --counters --ai-filter indexed
+python3 -B compare.py --factor ai --control "$runs/a/report.json" --candidate "$runs/b/report.json"
+```
+
+试跑结束后重新核对创意工坊输入和生成文件。比较器检查策略加载清单、顺序、引擎报告的数量与错误信息，不允许缺失文件或追加错误。加载清单只记录逻辑路径，单凭它不能确定每条规则被调用。
+
+要单独验证引擎执行，用同一测试存档和 `--days 12 --counters` 分别试跑 `--ai-filter probe-a` 和 `--ai-filter probe-b`。诊断组从本机 TFR 选择两条相同国家、未来日期的策略，在国家条件前后各加一条计数日志，交叉交换哪条策略启用筛选。报告中的 `ai_filter.probe` 分别显示进入次数及通过国家条件的次数。每个时间点的通过次数必须相同。诊断会产生额外日志，比较器拒绝将它计入常规耗时。两条策略的结果不能外推为全部策略或整局提速比例。

@@ -4,6 +4,7 @@ import argparse
 from datetime import date
 import json
 import math
+import re
 from pathlib import Path
 from statistics import median
 
@@ -88,10 +89,50 @@ def aggregate(group):
     return result
 
 
+def verify_ai_groups(controls, candidates):
+    common = None
+    sizes = {}
+    for mode, group in [("control", controls), ("indexed", candidates)]:
+        for r in group:
+            data = r.get("ai_filter", {})
+            hashes = [
+                data.get(k, "")
+                for k in (
+                    "source_sha256",
+                    "control_sha256",
+                    "indexed_sha256",
+                    "loaded_sha256",
+                    "warnings_sha256",
+                )
+            ]
+            if (
+                data.get("mode") != mode
+                or not r.get("save_sha256")
+                or not has_counters(r)
+                or not all(re.fullmatch("[0-9a-f]{64}", h) for h in hashes)
+                or hashes[1] == hashes[2]
+                or not 1 <= data["files"] <= data["rules"]
+                or data["warnings"] < 0
+                or data["layer_bytes"] <= 0
+            ):
+                raise ValueError("missing or invalid AI filter evidence")
+            key = (hashes, data["files"], data["rules"], data["warnings"])
+            if common is None:
+                common = key
+            if common != key or sizes.setdefault(mode, data["layer_bytes"]) != data["layer_bytes"]:
+                raise ValueError("AI source, layer, engine load or warnings changed")
+    if sizes["indexed"] <= sizes["control"]:
+        raise ValueError("AI filter layer is missing")
+
+
 def compare(controls, candidates, factor="icons"):
     if not controls or len(controls) != len(candidates):
         raise ValueError("provide equal nonempty groups")
     all_runs = controls + candidates
+    if factor == "ai":
+        verify_ai_groups(controls, candidates)
+    elif factor not in ("icons", "threads") or any("ai_filter" in r for r in all_runs):
+        raise ValueError("unexpected experiment factor")
     if len({has_counters(r) for r in all_runs}) != 1:
         raise ValueError("mix of runs with and without counters")
     before = min(controls, key=lambda r: r["observations"]["run_id"])
@@ -161,6 +202,8 @@ def compare(controls, candidates, factor="icons"):
         and events_match is not False,
     }
 
+    if factor == "ai":
+        result["ai_filter"] = {k: before["ai_filter"][k] for k in ("files", "rules", "warnings")}
     if "median_cpu_s" in base:
         result["cpu_time_saved_percent"] = round(
             100 * (1 - alt["median_cpu_s"] / base["median_cpu_s"]), 3
@@ -172,7 +215,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--control", type=Path, nargs="+", required=True)
     parser.add_argument("--candidate", type=Path, nargs="+", required=True)
-    parser.add_argument("--factor", choices=["icons", "threads"], default="icons")
+    parser.add_argument("--factor", choices=["icons", "threads", "ai"], default="icons")
     args = parser.parse_args()
     try:
         print(
