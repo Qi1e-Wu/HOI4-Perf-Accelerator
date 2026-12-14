@@ -1,8 +1,19 @@
-# macOS 启动预热、离线算法与实测工具
+# macOS 过日计算与复测工具
 
-**HOI4 Warmup** 在 Apple Silicon 上随游戏启动预读资源，保留原有 Steam 和 Paradox 启动流程。[可选图标 Mod 与同档测速](runtime/README.md) 使用游戏自己的单机机制。C++ 空军、铁路、海域算法目前只在离线程序中运行。助手不会改变游戏模拟、AI、Mod 文件、存档或 Steam 启动参数。实际收益要通过同一播放集的冷启动测试验证。
+**先看[实测结论](../docs/macos-results.md)。** 当前版本能让游戏通过本地 TFR 规则包减少部分重复检查。整局耗时的变化仍在波动范围内。实验包默认关闭，Steam 启动时是否加载取决于所选播放集。
 
-## 使用 HOI4 Warmup
+| 目标 | 入口 |
+|---|---|
+| 判断规则包是否安装、是否过期、最近一局是否加载 | [本地规则包与独立播放集](runtime/README.md) |
+| 复核现有检测日志，或在大检查点使用同一存档 | [单机对照与检查点](runtime/README.md#20-国大兵团检查点) |
+| 构建空军、铁路和海域 C++ 程序 | [构建和验证](#构建和验证) |
+| 了解缓存何时作废、如何避免读到旧结果 | [一致性和内存](../docs/macos-results.md#一致性和内存) |
+
+本机 1.20.2.0 的 Intel 版游戏经 Rosetta 运行。没有找到公开的原生计算插件入口。空军、铁路和海域算法只在离线程序中运行。平时修改用 CTest 和已有输入验证，游戏测试集中在[三个检查点](../docs/macos-development-plan.md)。
+
+## 已有的 HOI4 Warmup
+
+启动预热暂停开发。它预读资源，不参与每日计算，也不负责加载规则包。
 
 适用于 macOS 13 及以上版本。本机默认 Steam 库位于 `~/Library/Application Support/Steam/steamapps`，游戏在 `common/Hearts of Iron IV/hoi4.app`。当前版本只匹配这个路径下的游戏，其他库暂时不触发。
 
