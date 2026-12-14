@@ -124,8 +124,11 @@ def air(lines):
             raise ValueError("duplicate round")
         series[index] = number(row["us"])
     result = []
+    required = {"mask64", "adaptive", "snapshot"}
+    if any("phase" in methods for methods in samples.values()):
+        required.add("phase")
     for (name, step), methods in samples.items():
-        if set(methods) != {"mask64", "adaptive", "snapshot"} or any(
+        if set(methods) != required or any(
             set(series) != set(range(18)) for series in methods.values()
         ):
             raise ValueError(f"incomplete rounds for {name}/{step}")

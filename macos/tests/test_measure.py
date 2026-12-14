@@ -60,6 +60,11 @@ class MeasureTest(unittest.TestCase):
         )
         result = measure.air(io.StringIO(header + rows))
         self.assertEqual(result[0]["speedup"]["snapshot"], 2)
+        phase = "".join(f"A,4,phase,{i},2\n" for i in range(18))
+        result = measure.air(io.StringIO(header + rows + phase))
+        self.assertEqual(result[0]["speedup"]["phase"], 5)
+        with self.assertRaises(ValueError):
+            measure.air(io.StringIO(header + rows + phase + rows.replace("A,4,", "B,4,")))
         with self.assertRaises(ValueError):
             measure.air(io.StringIO(header + rows + rows))
         with self.assertRaises(ValueError):

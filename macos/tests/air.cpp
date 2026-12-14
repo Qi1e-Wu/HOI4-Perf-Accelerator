@@ -11,7 +11,8 @@ using namespace fixture;
 
 void compare(World& world, uint32_t n, uint32_t step) {
     world.prepare();
-    for (auto path : {air::Path::mask64, air::Path::adaptive, air::Path::snapshot}) {
+    for (auto path : {air::Path::mask64, air::Path::adaptive, air::Path::snapshot,
+                      air::Path::phase}) {
         world.reset();
         CHECK(air::update(world.views, n, step, path));
         world.verify();
@@ -44,6 +45,36 @@ void boundaries() {
     bad.push_back({{}, r.flags, 0});
     CHECK(!air::update(bad, 513, 4));
     CHECK(!world.views[0].flag(0)); // validate every region before writing
+}
+
+void phase_changes() {
+    // All 16 evenly spaced samples are nonzero. Neither a missed country
+    // between samples nor a short final 512-country tile may be dropped.
+    World world(2);
+    for (auto& r : world.storage) {
+        r.initial.assign(521, 9);
+        r.initial[127] = r.initial[519] = 0;
+        for (int i = 0; i < 32; ++i)
+            r.add(11, true, true, {{127}, {519}, {11}, {512}, {-1}, {INT32_MIN}});
+    }
+    compare(world, 521, 4);
+    for (auto& r : world.storage) {
+        CHECK(r.flags[127 * stride] == 1 && r.flags[519 * stride] == 1);
+        CHECK(r.flags[512 * stride] == 9);
+        // Simulate a same-address reload, then a first matching zero.
+        r.wings.front().output = false;
+        r.reset();
+    }
+    CHECK(air::update(world.views, 521, 4, air::Path::phase));
+    for (auto& r : world.storage) {
+        CHECK(!r.flags[127 * stride] && !r.flags[519 * stride]);
+        for (std::size_t i = 0; i < r.flags.size(); ++i)
+            if (i % stride) CHECK(!r.flags[i]);
+        r.wings.front().active = false;
+    }
+    CHECK(air::update(world.views, 521, 4, air::Path::phase));
+    for (const auto& r : world.storage)
+        CHECK(r.flags[127 * stride] == 1 && r.flags[519 * stride] == 1);
 }
 
 void random_inputs() {
@@ -119,6 +150,7 @@ void distributions() {
 
 int main() {
     boundaries();
+    phase_changes();
     random_inputs();
     distributions();
 }

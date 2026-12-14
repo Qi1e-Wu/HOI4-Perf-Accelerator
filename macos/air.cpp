@@ -43,11 +43,19 @@ void mask64(Regions regions, uint32_t first, uint32_t end) {
 }
 
 // Avoid reading every strided flag when relatively few countries are targeted.
+template<bool CheckFull = false>
 void by_target(Regions regions, uint32_t first, uint32_t end) {
     while (first < end) {
         const auto count = std::min(512u, end - first);
         for (const auto& region : regions) {
             if (region.wings.empty()) continue;
+            if constexpr (CheckFull) {
+                // Sampling selects the check, never the result. Skipping a
+                // region requires verifying every flag in this actual range.
+                uint32_t i = 0;
+                while (i < count && region.flag(first + i)) ++i;
+                if (i == count) continue;
+            }
             std::array<uint64_t, 8> seen{};
             for (const auto& wing : region.wings) {
                 if (!wing.active) continue;
@@ -123,6 +131,15 @@ bool update(Regions regions, uint32_t countries, uint32_t step, Path path) {
         max_wings = std::max(max_wings, r.wings.size());
     }
     if (!max_wings) return true;
+    if (path == Path::phase) {
+        // All country indices belong to this call. Coalesce small claims and
+        // consume each wing list once per 512 countries, with no output matrix.
+        if (max_wings >= 32 && mostly_filled(regions, countries))
+            by_target<true>(regions, 0, countries);
+        else
+            by_target(regions, 0, countries);
+        return true;
+    }
     if ((path == Path::snapshot || (path == Path::adaptive && step > 8)) &&
         mostly_filled(regions, countries))
         path = Path::mask64;

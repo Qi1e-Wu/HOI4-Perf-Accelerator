@@ -23,7 +23,9 @@ struct Region {
     std::uint8_t& flag(std::size_t id) const { return flags[id * stride]; }
 };
 
-enum class Path { mask64, adaptive, snapshot };
+// phase consumes the full country range without reconstructing worker batches.
+// Only suitable for exclusive ownership of a complete update, not a worker callback.
+enum class Path { mask64, adaptive, snapshot, phase };
 
 // One complete, isolated update. Inputs must be stable for the entire call.
 // Flags must be disjoint, with no observers until the update finishes.

@@ -16,7 +16,8 @@ struct Method {
 };
 constexpr std::array methods{Method{"mask64", air::Path::mask64},
                              Method{"adaptive", air::Path::adaptive},
-                             Method{"snapshot", air::Path::snapshot}};
+                             Method{"snapshot", air::Path::snapshot},
+                             Method{"phase", air::Path::phase}};
 
 double run(fixture::World& world, std::uint32_t step, Method method, int reps) {
     double us = 0;
