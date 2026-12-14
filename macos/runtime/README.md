@@ -43,3 +43,14 @@ python3 -B install.py install
 安装工具只创建用户 Mod 目录内的 `mac_runtime.mod` 和 `mac_runtime/`。在 Paradox 启动器的独立播放集中启用 **HOI4 Mac Runtime**，放在所有现有 Mod 之后。The Fire Rises 会替换 `common/on_actions`，排在它之前的检查脚本可能被覆盖。从 Steam 启动并新开单机地图后，用 `python3 -B evidence.py --baseline before.json --require map` 核对执行。
 
 卸载时先从播放集中停用或移除，退出启动器，再运行 `python3 -B install.py remove`。检测到其他文件、符号链接或个人修改时，卸载器会保留现场并报告冲突。
+
+## 多轮对照
+
+每组建议至少三轮，用相同的测试配置，按 A、B、B、A、A、B 先后运行。A 为仅计时，B 额外使用 `--icons`。为检查 CPU 配置，可以另一批次只给 B 增加 `--threads 10`，不加 `--icons`，并在汇总时使用 `--factor threads`。最早一轮应为对照。
+
+```sh
+python3 -B compare.py --control a1/report.json a2/report.json a3/report.json \
+    --candidate b1/report.json b2/report.json b3/report.json
+```
+
+汇总只接收完整轮次，核验日期、设置、计时脚本、Mod 和启动编号。实验前保持游戏文件与创意工坊内容不变。工具不对创意工坊目录逐文件计算哈希。报告各轮总耗时、单日中位数、P95、最长日和两组总耗时中位数。正的 `time_saved_percent` 代表候选组较快。只有每组至少三轮、最慢候选也快于最快对照，且中位数改善超过对照极差，才标记 `clear_separation`。该标记用于筛选复测对象，不是统计显著性检验。随机开局不保证相同事件序列，不能代替同档状态对照。
