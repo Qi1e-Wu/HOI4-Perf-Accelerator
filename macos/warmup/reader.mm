@@ -2,6 +2,8 @@
 #include "reader.hpp"
 
 #include <algorithm>
+#include <functional>
+#include <iterator>
 #include <charconv>
 #include <string_view>
 #include <fcntl.h>
@@ -94,18 +96,24 @@ std::vector<fs::path> roots(const Paths& paths, Result& stats) {
     return result;
 }
 
-bool asset(const fs::path& file, const std::string& language) {
-    static const std::set<std::string> types = {".txt",   ".lua",    ".csv", ".map", ".bmp",
-                                                ".dds",   ".gui",    ".gfx", ".tga", ".yml",
-                                                ".asset", ".shader", ".fx",  ".fnt"};
-    if (!types.contains(file.extension().string())) return false;
-    const auto& name = file.native();
-    if (name.starts_with("localisation/")) {
-        const auto marker = name.rfind("_l_");
-        if (marker != std::string::npos && !name.ends_with("_l_" + language + ".yml")) return false;
-    }
-    return true;
+bool asset(std::string_view name, std::string_view language_suffix) {
+    static constexpr std::string_view types[] = {
+        ".txt", ".lua", ".csv", ".map", ".bmp", ".dds", ".gui",
+        ".gfx", ".tga", ".yml", ".asset", ".shader", ".fx", ".fnt"};
+    const auto dot = name.rfind('.');
+    if (dot == name.npos ||
+        std::find(std::begin(types), std::end(types), name.substr(dot)) == std::end(types))
+        return false;
+    return !name.starts_with("localisation/") || name.rfind("_l_") == name.npos ||
+           name.ends_with(language_suffix);
 }
+
+struct NameHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view value) const noexcept {
+        return std::hash<std::string_view>{}(value);
+    }
+};
 
 class Reader {
     const std::atomic_bool& cancelled;
@@ -115,7 +123,7 @@ class Reader {
     const std::unique_ptr<char[]> buffer = std::make_unique<char[]>(chunk);
     Result& stats;
     std::unordered_set<std::string> seen;
-    std::set<fs::path> replaced;
+    std::unordered_set<std::string, NameHash, std::equal_to<>> replaced;
 
     bool stop() {
         if (cancelled.load())
@@ -167,6 +175,7 @@ class Reader {
         const std::string language = !languages.empty() && languages.front().starts_with("l_")
                                          ? languages.front().substr(2)
                                          : "english";
+        const auto suffix = "_l_" + language + ".yml";
         for (const auto& root : roots(paths, stats)) {
             @autoreleasepool {
                 // Later Workshop entries take priority. Keep very large optional
@@ -179,7 +188,7 @@ class Reader {
                     fs::path prefix;
                     for (const auto& part : fs::path(folder)) {
                         prefix /= part;
-                        if (replaced.contains(prefix) ||
+                        if (replaced.contains(prefix.native()) ||
                             !fs::is_directory(fs::symlink_status(root / prefix, ec))) {
                             skip = true;
                             break;
@@ -191,22 +200,35 @@ class Reader {
                         dir, fs::directory_options::skip_permission_denied, ec);
                     for (; it != fs::recursive_directory_iterator{}; it.increment(ec)) {
                         if (stop()) return;
-                        const auto relative = it->path().lexically_relative(root);
-                        if (it.depth() >= 16 || replaced.contains(relative) ||
-                            it->path().filename().native().starts_with(".")) {
+                        // Iterator entries share their exact root prefix. Use a view only
+                        // until increment; the deduplication set owns its own copy.
+                        std::string_view relative = it->path().native();
+                        const auto length = root.native().size();
+                        if (!relative.starts_with(root.native()) || relative.size() <= length ||
+                            relative[length] != '/') {
+                            it.disable_recursion_pending();
+                            ++stats.errors;
+                            continue;
+                        }
+                        relative.remove_prefix(length + 1);
+                        const auto base = relative.substr(relative.rfind('/') + 1);
+                        if (it.depth() >= 16 || base.starts_with(".") || replaced.contains(relative)) {
                             it.disable_recursion_pending();
                             continue;
                         }
-                        if (!asset(relative, language) ||
+                        if (!asset(relative, suffix) ||
                             !fs::is_regular_file(it->symlink_status(ec)))
                             continue;
-                        if (seen.insert(relative.string()).second) warm(it->path());
+                        if (seen.emplace(relative).second) warm(it->path());
                     }
                     if (ec) ++stats.errors;
                 }
                 if (root != paths.game()) {
-                    for (const auto& rel : values(root / "descriptor.mod", @"replace_path"))
-                        replaced.insert(fs::path(rel).lexically_normal());
+                    for (const auto& rel : values(root / "descriptor.mod", @"replace_path")) {
+                        auto normalized = fs::path(rel).lexically_normal();
+                        if (!normalized.has_filename()) normalized = normalized.parent_path();
+                        replaced.insert(normalized.native());
+                    }
                 }
             }
         }

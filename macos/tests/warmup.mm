@@ -60,6 +60,24 @@ void startup_reports(const Paths& paths) {
     CHECK(!last_boot(paths).startup_ms);
 }
 
+void overrides(const fs::path& root) {
+    const Paths paths{root / "more", root / "alternate"};
+    const auto mod = paths.steamapps / "workshop/content/394360/42";
+    write_file(paths.executable(), "game");
+    write_file(paths.documents / "dlc_load.json", R"({"enabled_mods":["mod/ugc_42.mod"]})");
+    write_file(paths.documents / "settings.txt", "language=\"l_simp_chinese\"\n");
+    write_file(paths.game() / "common/ideas/a.txt", "excluded");
+    write_file(paths.game() / "common/.hidden/no.txt", "excluded");
+    write_file(paths.game() / "common/.hidden.txt", "excluded");
+    write_file(paths.game() / "common/ideas2/china.txt", "yes");
+    write_file(paths.game() / "localisation/中文_l_simp_chinese.yml", "yes");
+    write_file(paths.game() / "localisation/file_l_english.yml", "excluded");
+    write_file(paths.game() / "localisation/anything.yml", "yes");
+    write_file(mod / "descriptor.mod", "replace_path=\"common/ideas/\"\n");
+    const auto result = read_assets(paths, std::atomic_bool{false});
+    CHECK(result.files == 3 && result.bytes == 9 && !result.errors);
+}
+
 void playset(const Paths& paths) {
     const std::atomic_bool running{false};
     CHECK(read_assets(paths, running).reason == "game not found");
@@ -117,5 +135,6 @@ int main() {
     sessions(paths);
     startup_reports(paths);
     playset(paths);
+    overrides(root);
     fs::remove_all(root);
 }
