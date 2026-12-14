@@ -16,6 +16,7 @@ import ai_probe
 import counters
 import evidence
 import install
+import pressure
 import replay
 
 GAME = Path.home() / "Library/Application Support/Steam/steamapps/common/Hearts of Iron IV"
@@ -149,6 +150,14 @@ def run(args):
         settings.write_text(
             re.sub(r'(?m)^([ \t]*autosave[ \t]*=)"NEVER"$', r'\1"MONTHLY"', settings.read_text())
         )
+    if args.pressure:
+        pressure.prepare(dest, args.pressure)
+        text, replaced = re.subn(
+            r"(?m)^([ \t]*save_as_binary[ \t]*=)(yes|no)$", r"\1no", settings.read_text()
+        )
+        if replaced != 1:
+            raise ValueError("expected one save_as_binary preference")
+        settings.write_text(text)
     seed = replay.copy_seed(args.seed.resolve(), dest, meter_hash) if args.seed else None
     if args.ai_filter:
         order = json.loads((dest / "dlc_load.json").read_text())["enabled_mods"]
@@ -239,15 +248,31 @@ def run(args):
         "dates": [[str(day), hour] for day, hour in entries],
         "daily_ms": [(t - s) / 1e6 for s, t in zip(times, times[1:])],
     }
-    if status == "complete" and child.returncode == 0 and result["isolated"]:
-        if args.ai_filter:
-            result["ai_filter"] = ai_overlay.verify(dest, order[:-1], layer)
-        if observer:
-            result.update(counters.summarize(samples))
-        if args.make_seed:
-            result["seed"] = replay.seed_info(dest)
-        if seed:
-            result.update(replay.load_result(dest, seed, report["game_hash"]))
+    try:
+        if status == "complete" and child.returncode == 0 and result["isolated"]:
+            if args.ai_filter:
+                result["ai_filter"] = ai_overlay.verify(dest, order[:-1], layer)
+            if observer:
+                result.update(counters.summarize(samples))
+            if args.make_seed:
+                result["seed"] = replay.seed_info(dest)
+                if args.pressure:
+                    fixture = pressure.verify(dest, args.pressure, dest / replay.SAVE)
+                    result["pressure"] = fixture
+                    print(
+                        "At save:",
+                        len(fixture["save"]["countries_at_war"]),
+                        "countries at war.",
+                        "Verified same 20:",
+                        fixture["same_20_at_save"],
+                    )
+            if seed:
+                result.update(replay.load_result(dest, seed, report["game_hash"]))
+    except (ValueError, OSError):
+        result["status"] = "validation failed"
+        result.pop("seed", None)
+        (dest / "report.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
+        raise
     (dest / "report.json").write_text(json.dumps(result, indent=2, ensure_ascii=False))
     print(
         status,
@@ -301,7 +326,16 @@ if __name__ == "__main__":
         help="create a local test autosave during 35 days of play",
     )
     seeds.add_argument("--seed", type=Path, help="fresh trial from a copy of a --make-seed profile")
+    parser.add_argument(
+        "--pressure",
+        type=int,
+        choices=pressure.FLEETS,
+        metavar="SHIPS",
+        help="only with --make-seed: generate a private TFR test scenario with 500, 750 or 1000 added ships",
+    )
     args = parser.parse_args()
+    if args.pressure and not args.make_seed:
+        parser.error("--pressure requires --make-seed in a fresh trial directory")
     if args.make_seed:
         args.days = 35
     if args.ai_filter in ai_probe.MODES and args.days > 30:

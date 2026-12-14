@@ -140,6 +140,8 @@ def compare(controls, candidates, factor="icons"):
     seeded = bool(before.get("save_sha256"))
     if any(r.get("save_sha256") != before.get("save_sha256") for r in all_runs):
         raise ValueError("different saves or a mix of replays and new games")
+    if any(r.get("pressure") != before.get("pressure") for r in all_runs):
+        raise ValueError("inconsistent load fixture evidence")
     events_match = None
     if seeded:
         for key in ["start", "warnings_sha256", "load_warnings"]:
@@ -202,6 +204,14 @@ def compare(controls, candidates, factor="icons"):
         and events_match is not False,
     }
 
+    if "pressure" in before:
+        load = before["pressure"]
+        result["pressure"] = {
+            "countries_at_war": len(load["save"]["countries_at_war"]),
+            "same_20_at_save": load["same_20_at_save"],
+            "at_war": load["save"]["at_war"],
+            "world": load["save"]["world"],
+        }
     if factor == "ai":
         result["ai_filter"] = {k: before["ai_filter"][k] for k in ("files", "rules", "warnings")}
     if "median_cpu_s" in base:

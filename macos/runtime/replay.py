@@ -7,6 +7,7 @@ import re
 import shutil
 
 from evidence import read
+import pressure
 
 SAVE = Path("save games/autosave.hoi4")
 CONTINUE = Path("continue_game.json")
@@ -63,7 +64,13 @@ def copy_seed(root, dest, meter):
     shutil.copyfile(root / CONTINUE, dest / CONTINUE)
     if seed_info(dest) != info:
         raise ValueError("autosave or metadata changed during copy")
-    return {**info, "game_hash": original["game_hash"]}
+    result = {**info, "game_hash": original["game_hash"]}
+    if "pressure" in report:
+        fixture = report["pressure"]
+        if pressure.verify(root, fixture["added_ships"], dest / SAVE) != fixture:
+            raise ValueError("fixture evidence does not match the selected autosave")
+        result["pressure"] = fixture
+    return result
 
 
 def load_result(root, seed, game_hash):
@@ -93,6 +100,7 @@ def load_result(root, seed, game_hash):
         return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
     return {
+        **({"pressure": seed["pressure"]} if "pressure" in seed else {}),
         "save_sha256": seed["sha256"],
         "start": seed["start"],
         "load_warnings": len(errors),
