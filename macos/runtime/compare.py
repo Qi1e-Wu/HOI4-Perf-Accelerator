@@ -43,6 +43,23 @@ def read_report(path):
     return report
 
 
+def has_counters(report):
+    cpu, memory = "daily_cpu_ms", "sampled_footprint_bytes"
+    if cpu not in report and memory not in report:
+        return False
+    n = len(report["daily_ms"])
+    if (
+        not isinstance(report.get(cpu), list)
+        or not isinstance(report.get(memory), list)
+        or len(report[cpu]) != n
+        or len(report[memory]) != n + 1
+        or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in report[cpu])
+        or any(type(v) is not int or v <= 0 for v in report[memory])
+    ):
+        raise ValueError("invalid CPU or physical footprint samples")
+    return True
+
+
 def aggregate(group):
     runs = []
     for r in group:
@@ -56,14 +73,27 @@ def aggregate(group):
                 "startup_ms": r["observations"]["startup_ms"],
             }
         )
+        if has_counters(r):
+            cpu = sum(r["daily_cpu_ms"])
+            runs[-1].update(
+                cpu_s=round(cpu / 1000, 4),
+                mean_active_cores=round(cpu / sum(t), 3),
+                max_sampled_footprint_mib=round(max(r["sampled_footprint_bytes"]) / 2**20, 2),
+            )
     totals = [r["total_s"] for r in runs]
-    return {"runs": runs, "median_s": median(totals), "range_s": [min(totals), max(totals)]}
+    result = {"runs": runs, "median_s": median(totals), "range_s": [min(totals), max(totals)]}
+    if "cpu_s" in runs[0]:
+        result["median_cpu_s"] = median(r["cpu_s"] for r in runs)
+        result["max_sampled_footprint_mib"] = max(r["max_sampled_footprint_mib"] for r in runs)
+    return result
 
 
 def compare(controls, candidates, factor="icons"):
     if not controls or len(controls) != len(candidates):
         raise ValueError("provide equal nonempty groups")
     all_runs = controls + candidates
+    if len({has_counters(r) for r in all_runs}) != 1:
+        raise ValueError("mix of runs with and without counters")
     before = min(controls, key=lambda r: r["observations"]["run_id"])
     first = before["observations"]
     seeded = bool(before.get("save_sha256"))
@@ -115,7 +145,7 @@ def compare(controls, candidates, factor="icons"):
     spread = base["range_s"][1] - base["range_s"][0]
     # A small series is descriptive. Do not recommend a default based on one
     # favorable launch, especially for independently randomized new games.
-    return {
+    result = {
         "factor": factor,
         "same_save": seeded,
         "load_warnings_per_run": before.get("load_warnings"),
@@ -130,6 +160,12 @@ def compare(controls, candidates, factor="icons"):
         and delta > spread
         and events_match is not False,
     }
+
+    if "median_cpu_s" in base:
+        result["cpu_time_saved_percent"] = round(
+            100 * (1 - alt["median_cpu_s"] / base["median_cpu_s"]), 3
+        )
+    return result
 
 
 if __name__ == "__main__":

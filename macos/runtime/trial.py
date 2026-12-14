@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 
+import counters
 import evidence
 import install
 import replay
@@ -132,6 +133,8 @@ def run(args):
         raise ValueError(f"untested game version {revision}")
     if subprocess.run(["/usr/bin/pgrep", "-x", "hoi4"], capture_output=True).returncode != 1:
         raise ValueError("HOI4 already open or game status unavailable")
+    observer = counters.Process() if args.counters else None
+    samples = []
     dest = args.profile.resolve()
     source = evidence.USER
     if dest.is_relative_to(source.resolve()) or dest.is_relative_to(GAME.resolve()):
@@ -199,6 +202,8 @@ def run(args):
                                 break
                             entries = now
                             times.append(time.monotonic_ns())
+                            if observer:
+                                samples.append(observer.read(child.pid))
                             if len(now) == 1 or (len(now) - 1) % 10 == 0:
                                 print(
                                     f"{now[-1]} elapsed={(times[-1]-times[0])/1e9:.3f}s", flush=True
@@ -228,6 +233,8 @@ def run(args):
         "daily_ms": [(t - s) / 1e6 for s, t in zip(times, times[1:])],
     }
     if status == "complete" and child.returncode == 0 and result["isolated"]:
+        if observer:
+            result.update(counters.summarize(samples))
         if args.make_seed:
             result["seed"] = replay.seed_info(dest)
         if seed:
@@ -264,6 +271,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--days", type=int, default=0, help="measure unthrottled new-game days in BOTH groups"
     )
+    parser.add_argument(
+        "--counters",
+        action="store_true",
+        help="sample simulation CPU time and physical footprint on each day (native ARM64 Python)",
+    )
     parser.add_argument("--timeout", type=int, default=250)
     parser.add_argument("--threads", type=int, choices=range(1, 33))
     parser.add_argument("--samples", type=int, choices=[0, 2, 4])
@@ -278,6 +290,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.make_seed:
         args.days = 35
+    if args.counters and not args.days:
+        parser.error("--counters needs --days")
     if (args.seed or args.make_seed) and (args.icons or not args.days):
         parser.error("use a clock-only playset and --days with a generated seed")
     if (
