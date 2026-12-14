@@ -1,0 +1,8 @@
+# Probe the in-game script lifecycle. No state writes, country loops or random calls.
+on_actions = {
+    on_startup = {
+        effect = {
+            log = "MAC_RUNTIME_V2 map_start"
+        }
+    }
+}

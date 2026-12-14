@@ -58,6 +58,8 @@ if(BUILD_TESTING)
     find_package(Threads REQUIRED)
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
     add_test(NAME measure COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_measure.py")
+    add_test(NAME runtime COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
+        -s "${CMAKE_CURRENT_SOURCE_DIR}/runtime")
     add_executable(test_mac_sdk tests/sdk.cpp)
     target_link_libraries(test_mac_sdk PRIVATE mac_scenarios Threads::Threads)
     if(TARGET mac_scans)

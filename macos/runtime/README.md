@@ -1,0 +1,45 @@
+# HOI4 Mac Runtime 与单机实测
+
+本地 Mod 仅调整地图图标分组。游戏原版的 `common/defines/00_graphics.lua` 将 `MAPICON_GROUP_PASSES` 设为 20，The Fire Rises 将它设为 10。Mod 在数值高于 6 时调低到 6。大量调动或缩放时图标可能更晚聚合。这不表示帧率或过日速度会提升 40%。C++ 空军算法仍只在离线程序中运行。
+
+**兼容性**　实测目标为 macOS Steam 版 HOI4 1.20.2.0。Mod 会影响游戏校验和。使用独立的单机播放集，避开需要原校验和的联机或成就。正式 Mod 不调节模拟速度、AI、事件、战争、补给、抗锯齿或帧率上限。每次开局只写一条游戏日志，不给每个国家增加每日或每周回调。禁用后重启游戏即可恢复原定义。
+
+## 先在独立目录试跑
+
+需要 Python 3.9+、已经运行的 Steam、已关闭的 HOI4、默认游戏目录，以及只包含创意工坊 Mod 的当前播放集。启动器里启用过本地 Runtime 也可以，工具会在两组中分别明确选择是否载入。以下命令在本目录内执行。
+
+```sh
+python3 -B -m unittest discover -v
+runs="$(mktemp -d)"
+python3 -B trial.py "$runs/control" --days 60
+python3 -B trial.py "$runs/icons" --days 60 --icons
+python3 -B evidence.py --home "$runs/icons" --baseline "$runs/control/report.json" --require runtime
+```
+
+每次试跑使用一个全新的私有目录。使用游戏的 `-userdir`、`-start_tag=USA` 参数从美国新开局。保留原有创意工坊模组顺序和禁用的 DLC 列表，只复制描述文件、设置和海军距离缓存。测试配置为静音、1280×720 窗口，关闭自动存档和云端生涯写入。测试工具检查常用设置、主日志和存档的修改时间，只终止自己启动的测试进程。它不会更改 Steam 的启动参数、原始播放集或启动器数据库。原始日志可能含有本机信息，请只分享去除个人数据的汇总。
+
+- 仅验证进地图和参数赋值时使用 `trial.py 新目录 --icons`，不加 `--days`。
+- `--days` 在对照和实验两组都加入独立计时 Mod。实测启动参数请求五速时，TFR 可能仍按每游戏小时 1 秒等待。计时 Mod 将各档的等待时间统一置零，在美国每日回调中记录一次时间点。它只出现在测试副本里。该测量属于无等待新开局测试，不能等同于同档手动五速、同一随机种子或纯模拟 CPU 时间。
+- 每轮从相同游戏时刻开始，连续记录 N+1 个标记，得到 N 个逐日间隔。按游戏每年 365 天计，使用本机单调时钟，以约 10 毫秒的间隔检查日志。记录的是标记写到日志被观察到的时间，包含系统调度、游戏渲染及事件开销。遇到日志合并、日期缺失、提前退出、超时或隔离检查失败，该轮不可计入。
+- `--threads`、`--samples` 和 `--hz` 只供单独验证线程数、抗锯齿或刷新上限的实验使用。它们是请求值，不能由命令行本身推定引擎采纳。不要在对照图标优化时同时更改其他参数。
+
+## 如何解读验证结果
+
+- `selected` 表示当前 `dlc_load.json` 中选择了本地 Mod。对照基线需来自未选中该 Mod 的完整启动。
+- `--require loaded` 检查版本、其他 Mod、顺序、DLC、日志时序、完整启动和实际加载。只有新启动通过时 `mod_loaded_in_new_run` 才为真。
+- `--require map` 还要求本次单机开局日志中出现一次 `MAC_RUNTIME_V2 map_start`。它只证明检查脚本执行。读档不保证触发开局回调。
+- `--require runtime` 还要求本地 Mod 在最后且有 Lua 读回 6 的记录。发行版可能只在退出时向标准输出发送这条信息。试跑工具等游戏正常退出后，仅将精确匹配的标记和该轮启动编号写入 `runtime-observation.json`。正常 Steam 启动若没有捕获标准输出，就会缺少这一项证据。若已有更低的值，Mod 保留该值并且不会声称它写入了 6。
+- 任何必需证据缺失时返回退出码 1。省略 `--require` 时只输出报告。参数写入也不能排除后续覆盖，无法单独证明每帧处理量、帧率或过日收益。
+
+## 可选的 Steam 安装
+
+在未开启本地 Mod 时先跑完一局作为基线。关闭游戏和启动器，执行以下命令。
+
+```sh
+python3 -B evidence.py > before.json
+python3 -B install.py install
+```
+
+安装工具只创建用户 Mod 目录内的 `mac_runtime.mod` 和 `mac_runtime/`。在 Paradox 启动器的独立播放集中启用 **HOI4 Mac Runtime**，放在所有现有 Mod 之后。The Fire Rises 会替换 `common/on_actions`，排在它之前的检查脚本可能被覆盖。从 Steam 启动并新开单机地图后，用 `python3 -B evidence.py --baseline before.json --require map` 核对执行。
+
+卸载时先从播放集中停用或移除，退出启动器，再运行 `python3 -B install.py remove`。检测到其他文件、符号链接或个人修改时，卸载器会保留现场并报告冲突。
