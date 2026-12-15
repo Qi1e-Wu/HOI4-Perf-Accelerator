@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <sys/resource.h>
 #include <thread>
 #include <vector>
 
@@ -134,6 +135,47 @@ void changed_input() {
     CHECK(p.snapshot.capture({}, p.world.views, countries) == HPA_INVALID);
 }
 
+void capacity() {
+    // A contiguous flag table keeps this stress test within the host budget.
+    // The view repeats one ordered wing list. The bridge must still copy and
+    // process all advertised entries and ignore every previously set flag.
+    constexpr uint32_t n = HPA_AIR_COUNTRIES, m = HPA_AIR_REGIONS;
+    constexpr uint32_t per_row = HPA_AIR_WINGS / m;
+    constexpr uint32_t per_wing = HPA_AIR_TARGETS / HPA_AIR_WINGS;
+    std::vector<hoi4::air::Target> targets(per_wing, {n - 1});
+    std::vector<hoi4::air::Wing> wings(per_row, {0, true, true, targets});
+    std::vector<uint8_t> flags(n * m), oracle(n * m);
+    std::vector<hoi4::air::Region> rows;
+    for (uint32_t r = 0; r < m; ++r) {
+        rows.push_back({wings, std::span(flags).subspan(r * n, n)});
+        if (r % 2) flags[r * n + n - 1] = 9;
+        oracle[r * n + n - 1] = r % 2 ? 9 : 1;
+    }
+
+    AirSnapshot snapshot;
+    HpaFrame f{0, 1};
+    CHECK(api->open(&f.session) == HPA_OK);
+    for (; f.revision <= 2; ++f.revision) {
+        CHECK(snapshot.capture(f, rows, n) == HPA_OK);
+        const auto input = snapshot.input();
+        CHECK(input.wing_count == HPA_AIR_WINGS && input.target_count == HPA_AIR_TARGETS);
+        CHECK(api->prepare(f, &input, 63) == HPA_OK);
+        workers(f, 4);
+        if (f.revision == 1)
+            CHECK(api->compare(f, f, oracle.data(), oracle.size()) == HPA_OK);
+        else
+            CHECK(snapshot.publish(*api, f, rows) == HPA_OK);
+    }
+    CHECK(flags == oracle);
+    HpaAirStats s{};
+    CHECK(api->stats(f.session, &s) == HPA_OK && s.accepted == 1 && s.changed_flags == m / 2);
+    CHECK(api->close(f.session) == HPA_OK);
+    rusage usage{};
+    CHECK(getrusage(RUSAGE_SELF, &usage) == 0);
+    std::printf("Independent air host peak RSS %.2f MiB with oracle and full inputs\n",
+                double(usage.ru_maxrss) / (1024 * 1024));
+}
+
 void concurrent_offer() {
     Phase p(Case::B);
     p.shadow();
@@ -167,4 +209,5 @@ int main() {
     for (const auto& scene : scenarios) run(scene);
     changed_input();
     concurrent_offer();
+    capacity();
 }

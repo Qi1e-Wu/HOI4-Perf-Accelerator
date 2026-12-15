@@ -141,20 +141,25 @@ if(BUILD_TESTING)
     add_test(NAME native_capacity COMMAND test_compute_capacity)
 endif()
 
-# Independent of the real-time ABI. Output is standard game script text.
-add_executable(hoi4_state_compiler native/state_compiler.cpp)
-target_link_libraries(hoi4_state_compiler PRIVATE mac_options)
-if(BUILD_TESTING)
-    add_test(NAME state_compiler COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/state_compiler.py" "$<TARGET_FILE:hoi4_state_compiler>")
-endif()
-
 # This loader belongs to the opt-in host. It has no link-time dependency on
 # the compute dylib and can fall back cleanly if the package is incomplete.
 add_library(mac_air_loader STATIC native/air_loader.cpp)
 target_include_directories(mac_air_loader PUBLIC native)
 target_link_libraries(mac_air_loader PRIVATE mac_options ${CMAKE_DL_LIBS})
 set_target_properties(mac_air_loader PROPERTIES CXX_VISIBILITY_PRESET hidden)
+
+add_library(hoi4_air_adapter SHARED native/air_adapter.cpp)
+target_include_directories(hoi4_air_adapter PUBLIC native)
+target_link_libraries(hoi4_air_adapter PRIVATE mac_options mac_air_loader)
+set_target_properties(hoi4_air_adapter PROPERTIES CXX_VISIBILITY_PRESET hidden)
+target_link_options(hoi4_air_adapter PRIVATE "LINKER:-exported_symbol,_hpa_get_air_adapter")
+add_dependencies(hoi4_air_adapter hoi4_compute)
+
+add_library(mac_air_snapshot STATIC native/air_snapshot.cpp)
+target_include_directories(mac_air_snapshot PUBLIC native)
+target_compile_features(mac_air_snapshot PUBLIC cxx_std_20)
+target_link_libraries(mac_air_snapshot PRIVATE mac_options)
+
 if(BUILD_TESTING)
     add_library(bad_compute SHARED tests/bad_compute.c)
     target_include_directories(bad_compute PRIVATE native)
@@ -165,15 +170,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/air_loader.py" "$<TARGET_FILE:test_air_loader>"
         "$<TARGET_FILE:hoi4_compute>" "$<TARGET_FILE:bad_compute>"
         "$<TARGET_FILE:test_adapter_host>" "$<TARGET_FILE:hoi4_air_adapter>")
-endif()
 
-add_library(hoi4_air_adapter SHARED native/air_adapter.cpp)
-target_include_directories(hoi4_air_adapter PUBLIC native)
-target_link_libraries(hoi4_air_adapter PRIVATE mac_options mac_air_loader)
-set_target_properties(hoi4_air_adapter PROPERTIES CXX_VISIBILITY_PRESET hidden)
-target_link_options(hoi4_air_adapter PRIVATE "LINKER:-exported_symbol,_hpa_get_air_adapter")
-add_dependencies(hoi4_air_adapter hoi4_compute)
-if(BUILD_TESTING)
     add_executable(test_adapter_host tests/adapter_host.c)
     target_compile_features(test_adapter_host PRIVATE c_std_11)
     target_compile_options(test_adapter_host PRIVATE -Wall -Wextra)
@@ -182,15 +179,20 @@ if(BUILD_TESTING)
     add_dependencies(test_adapter_host hoi4_air_adapter)
     add_dependencies(test_air_loader test_adapter_host)
     add_test(NAME native_adapter COMMAND test_adapter_host "$<TARGET_FILE:hoi4_air_adapter>")
-endif()
 
-add_library(mac_air_snapshot STATIC native/air_snapshot.cpp)
-target_include_directories(mac_air_snapshot PUBLIC native)
-target_link_libraries(mac_air_snapshot PRIVATE mac_options)
-if(BUILD_TESTING)
     add_executable(test_air_parallel tests/air_parallel.cpp)
     target_link_libraries(test_air_parallel PRIVATE mac_air_snapshot hoi4_air_adapter
         mac_scenarios Threads::Threads)
+    set_target_properties(test_air_parallel PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "@loader_path")
     add_test(NAME native_parallel COMMAND test_air_parallel)
     set_tests_properties(native_parallel PROPERTIES TIMEOUT 90)
+endif()
+
+# Independent of the real-time ABI. Output is standard game script text.
+add_executable(hoi4_state_compiler native/state_compiler.cpp)
+target_link_libraries(hoi4_state_compiler PRIVATE mac_options)
+if(BUILD_TESTING)
+    add_test(NAME state_compiler COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/state_compiler.py" "$<TARGET_FILE:hoi4_state_compiler>")
 endif()
