@@ -1,5 +1,6 @@
 #pragma once
 
+#include "native/values.h"
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -40,6 +41,18 @@ inline constexpr std::size_t max_snapshot_bytes = 16u << 20;
     const auto per_country = (regions - 1) / 64 + 1;
     return seen <= available && per_country <= (available - seen) / countries;
 }
+
+// Already flattened by a cooperating caller. Region and wing counts partition
+// the next array. All input spans and the output must remain disjoint and stable.
+inline constexpr std::uint32_t max_flat_countries = 4096;
+struct FlatPhase {
+    std::span<const std::uint32_t> wing_counts;
+    std::span<const HpaWing> wings;
+    std::span<const std::int32_t> targets;
+    std::span<const std::uint8_t> flags;
+};
+[[nodiscard]] bool update_flat(const FlatPhase& input, std::uint32_t countries,
+                               std::span<std::uint8_t> output) noexcept;
 
 // One complete, isolated update. Inputs must be stable for the entire call.
 // Flags must be disjoint, with no observers until the update finishes.

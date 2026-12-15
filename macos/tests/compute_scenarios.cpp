@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
-#include <cstdlib>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -35,6 +35,44 @@ void air(Case id, HpaFrame frame) {
     for (uint32_t r = 0; r < regions; ++r)
         CHECK(std::equal(world.storage[r].expected.begin(), world.storage[r].expected.end(),
                          result.begin() + r * countries));
+}
+
+void boundaries(HpaFrame f) {
+    std::mt19937 rng(789);
+    for (uint32_t n : {1, 2, 63, 64, 65, 511, 512, 513, 4095, 4096}) {
+        // A full region must still consume its targets before the next one.
+        const uint32_t sizes[]{33, 0, 41, 2};
+        std::vector<uint8_t> flags(4 * n), result(flags.size(), 73);
+        std::fill_n(flags.begin(), n, 9);
+        std::vector<uint8_t> expected(flags);
+        std::vector<int32_t> targets;
+        std::vector<HpaWing> wings;
+        for (uint32_t r = 0; r < 4; ++r) {
+            std::vector<bool> touched(n);
+            for (uint32_t w = 0; w < sizes[r]; ++w) {
+                const HpaWing wing{int32_t(rng() % n), uint32_t(rng() % 257),
+                                   uint8_t(rng() % 2), uint8_t(rng() % 2)};
+                wings.push_back(wing);
+                for (uint32_t t = 0; t < wing.target_count; ++t) {
+                    const int32_t id = t == 0 ? int32_t(n - 1) : int32_t(rng() % (n + 2)) - 1;
+                    targets.push_back(id);
+                    if (!wing.active || id < 0 || uint32_t(id) >= n || id == wing.owner ||
+                        touched[id]) continue;
+                    if (!expected[r * n + id]) expected[r * n + id] = wing.output;
+                    touched[id] = true;
+                }
+            }
+        }
+        HpaAir input{n, 4, uint32_t(wings.size()), uint32_t(targets.size()), uint32_t(flags.size()),
+                     sizes, wings.data(), targets.data(), flags.data()};
+        CHECK(api->air(f, &input, result.data(), result.size()) == HPA_OK);
+        CHECK(result == expected);
+        // A malformed last wing must be rejected even on the no-writes path.
+        for (auto& w : wings) w.active = 0;
+        wings.back().target_count = UINT32_MAX;
+        CHECK(api->air(f, &input, result.data(), result.size()) == HPA_INVALID);
+        CHECK(result == expected);
+    }
 }
 
 // One query per division on a bidirectional line. The oracle is independent
@@ -124,6 +162,7 @@ int main() {
     HpaFrame frame{};
     CHECK(api && api->begin(&frame) == HPA_OK);
     for (auto s : scenarios) air(s.id, frame);
+    boundaries(frame);
     contention(frame);
     CHECK(api->end(frame) == HPA_OK);
     for (auto id : {Case::A, Case::B, Case::C, Case::D, Case::E}) {

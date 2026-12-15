@@ -29,12 +29,6 @@ typedef struct {
  * Each active/output value must be 0 or 1. Flags are region-major with
  * exactly countries entries per region. Existing nonzero values survive. */
 typedef struct {
-    int32_t owner;
-    uint32_t target_count;
-    uint8_t active, output;
-} HpaWing;
-
-typedef struct {
     uint32_t countries, regions, wing_count, target_count, flag_count;
     const uint32_t *wings_per_region;
     const HpaWing *wings;

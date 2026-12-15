@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+_Static_assert(sizeof(HpaWing) == 12 && offsetof(HpaWing, active) == 8, "air input ABI");
 _Static_assert(sizeof(HpaLink) == 12 && sizeof(HpaQuery) == 8, "rail input ABI");
 _Static_assert(sizeof(HpaDistance) == 16 && offsetof(HpaDistance, hops) == 8, "rail output ABI");
 _Static_assert(sizeof(HpaZone) == 4 && offsetof(HpaZone, avoid) == 2, "sea output ABI");

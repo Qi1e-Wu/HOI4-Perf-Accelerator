@@ -5,6 +5,12 @@
 
 /* Share the exact record types with the C++ solvers. These are values, never
  * engine objects. No reinterpretation of buffers between distinct types. */
+typedef struct {
+    int32_t owner;
+    uint32_t target_count;
+    uint8_t active, output;
+} HpaWing;
+
 typedef struct HpaLink {
     uint32_t from, to, cost;
 #if defined(__cplusplus) && __cplusplus >= 202002L

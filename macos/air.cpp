@@ -42,6 +42,18 @@ void mask64(Regions regions, uint32_t first, uint32_t end) {
     }
 }
 
+// Called only with a zeroed mask covering [first, first + count).
+inline void target(uint64_t* seen, uint32_t first, uint32_t count, const Region& region,
+                   std::int32_t owner, bool output, std::int32_t id) noexcept {
+    const auto rel = static_cast<uint32_t>(id) - first;
+    if (rel >= count || id == owner) return;
+    auto& word = seen[rel / 64];
+    const auto bit = uint64_t{1} << (rel % 64);
+    if (word & bit) return;
+    word |= bit; // The first match wins even if its output is zero.
+    if (output && !region.flag(first + rel)) region.flag(first + rel) = 1;
+}
+
 // Avoid reading every strided flag when relatively few countries are targeted.
 template<bool CheckFull = false>
 void by_target(Regions regions, uint32_t first, uint32_t end) {
@@ -59,15 +71,8 @@ void by_target(Regions regions, uint32_t first, uint32_t end) {
             std::array<uint64_t, 8> seen{};
             for (const auto& wing : region.wings) {
                 if (!wing.active) continue;
-                for (const auto& t : wing.targets) {
-                    const auto rel = static_cast<uint32_t>(t.id) - first;
-                    if (rel >= count || t.id == wing.owner) continue;
-                    auto& word = seen[rel / 64];
-                    const auto bit = uint64_t{1} << (rel % 64);
-                    if (word & bit) continue;
-                    word |= bit; // The first match wins even if its output is zero.
-                    if (wing.output && !region.flag(first + rel)) region.flag(first + rel) = 1;
-                }
+                for (const auto& t : wing.targets)
+                    target(seen.data(), first, count, region, wing.owner, wing.output, t.id);
             }
         }
         first += count;
@@ -120,6 +125,52 @@ void snapshot(Regions regions, uint32_t countries, uint32_t step) {
     }
 }
 } // namespace
+
+bool update_flat(const FlatPhase& input, uint32_t countries,
+                 std::span<std::uint8_t> output) noexcept {
+    if (!countries || countries > max_flat_countries || input.wing_counts.empty() ||
+        input.flags.size() != output.size() || output.size() % countries ||
+        input.wing_counts.size() != output.size() / countries)
+        return false;
+
+    // Validate every partition, including inactive wings, before the first
+    // store. There are no allocations or other fallible operations after this.
+    auto pending = input.wings.size();
+    for (auto count : input.wing_counts) {
+        if (count > pending) return false;
+        pending -= count;
+    }
+    if (pending) return false;
+    pending = input.targets.size();
+    bool has_writes = false;
+    for (const auto& w : input.wings) {
+        if (w.target_count > pending || w.active > 1 || w.output > 1) return false;
+        pending -= w.target_count;
+        has_writes |= w.active && w.output && w.target_count;
+    }
+    if (pending) return false;
+    std::copy(input.flags.begin(), input.flags.end(), output.begin());
+    if (!has_writes) return true;
+
+    std::array<uint64_t, (max_flat_countries + 63) / 64> seen;
+    std::size_t wing = 0, offset = 0;
+    for (auto count : input.wing_counts) {
+        const Region row{{}, output.first(countries)};
+        output = output.subspan(countries);
+        if (!count) continue;
+        const bool full = count >= 32 && std::ranges::find(row.flags, 0) == row.flags.end();
+        std::fill_n(seen.begin(), (countries + 63) / 64, uint64_t{0});
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& w = input.wings[wing++];
+            if (w.active && !full) {
+                for (const auto id : input.targets.subspan(offset, w.target_count))
+                    target(seen.data(), 0, countries, row, w.owner, w.output, id);
+            }
+            offset += w.target_count;
+        }
+    }
+    return true;
+}
 
 bool update(Regions regions, uint32_t countries, uint32_t step, Path path,
             std::size_t snapshot_budget) {

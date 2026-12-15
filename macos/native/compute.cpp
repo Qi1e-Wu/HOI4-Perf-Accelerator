@@ -15,6 +15,7 @@ namespace {
 using namespace hoi4;
 
 // Keep C and C++ layout stable on both supported 64-bit architectures.
+static_assert(sizeof(HpaWing) == 12 && offsetof(HpaWing, active) == 8);
 static_assert(sizeof(HpaLink) == 12 && sizeof(HpaQuery) == 8 && sizeof(HpaDistance) == 16);
 static_assert(sizeof(HpaZone) == 4 && sizeof(HpaPort) == 4);
 static_assert(std::is_trivially_copyable_v<HpaDistance> && std::is_trivially_copyable_v<HpaZone>);
@@ -131,42 +132,18 @@ int32_t air_phase(HpaFrame f, const HpaAir* a, uint8_t* out, uint32_t n) {
     return guarded([&](State& state) {
         if (!state.current(f)) return HPA_STALE;
         if (!a || !out || !a->regions || !a->countries) return HPA_INVALID;
-        if (a->regions > 4096 || a->countries > 4096 || a->wing_count > (1u << 18) ||
+        if (a->regions > 4096 || a->countries > air::max_flat_countries ||
+            a->wing_count > (1u << 18) ||
             a->target_count > (1u << 20)) return HPA_LIMIT;
         if (n != a->regions * a->countries || a->flag_count != n ||
             !a->wings_per_region || !a->flags || (a->wing_count && !a->wings) ||
             (a->target_count && !a->targets)) return HPA_INVALID;
 
-        std::vector<air::Target> targets(a->target_count);
-        for (uint32_t i = 0; i < a->target_count; ++i) targets[i].id = a->targets[i];
-
-        std::vector<air::Wing> wings(a->wing_count);
-        uint32_t cursor = 0;
-        for (uint32_t i = 0; i < a->wing_count; ++i) {
-            const auto w = a->wings[i];
-            if (w.active > 1 || w.output > 1 || w.target_count > a->target_count - cursor)
-                return HPA_INVALID;
-            wings[i] = {w.owner, w.active != 0, w.output != 0,
-                        std::span{targets}.subspan(cursor, w.target_count)};
-            cursor += w.target_count;
-        }
-        if (cursor != a->target_count) return HPA_INVALID;
-
-        std::vector<uint8_t> flags(a->flags, a->flags + n);
-        std::vector<air::Region> regions(a->regions);
-        cursor = 0;
-        for (uint32_t i = 0; i < a->regions; ++i) {
-            const auto count = a->wings_per_region[i];
-            if (count > a->wing_count - cursor) return HPA_INVALID;
-            regions[i] = {std::span{wings}.subspan(cursor, count),
-                          std::span{flags}.subspan(i * a->countries, a->countries)};
-            cursor += count;
-        }
-        if (cursor != a->wing_count) return HPA_INVALID;
-        if (!air::update(regions, a->countries, a->countries, air::Path::phase))
-            return HPA_UNAVAILABLE;
-        std::copy(flags.begin(), flags.end(), out);
-        return HPA_OK;
+        const air::FlatPhase phase{{a->wings_per_region, a->regions},
+                                   {a->wings, a->wing_count},
+                                   {a->targets, a->target_count},
+                                   {a->flags, n}};
+        return air::update_flat(phase, a->countries, {out, n}) ? HPA_OK : HPA_INVALID;
     });
 }
 
