@@ -47,7 +47,7 @@ def describe(folder, mode, source, content):
     return name, data, data + f'path="{where}"\n'.encode()
 
 
-def render(home, mode, root=ai_overlay.DEFAULT_ROOT, *, compiler=None):
+def render(home, mode, root=ai_overlay.DEFAULT_ROOT, *, compiler=None, target=None):
     order, _ = selection(home)
     if compiler is not None and mode != "states":
         raise ValueError("a native state compiler requires states mode")
@@ -63,7 +63,7 @@ def render(home, mode, root=ai_overlay.DEFAULT_ROOT, *, compiler=None):
         raise ValueError("unsupported local rule mode")
     if ai_overlay.digest(output) != info["indexed_sha256"]:
         raise ValueError("only uninstrumented rules can be packaged")
-    folder = home / "mod" / KEY
+    folder = (home if target is None else target) / "mod" / KEY
     name, internal, external = describe(
         folder, mode, info["source_sha256"], ai_overlay.digest(files)
     )

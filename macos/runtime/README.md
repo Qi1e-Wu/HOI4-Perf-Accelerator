@@ -48,6 +48,23 @@ python3 -B macos/runtime/rule_mod.py install states --compiler "$compiler"
 
 此后 Steam 启动时，游戏按所选播放集读取生成好的文本。不会运行编译器，也不会调用[实时计算库](../native/README.md)。创意工坊更新后仍需重新检查来源和内容。
 
+## Steam 独立单机目录
+
+**可选且未做本轮游戏启动验证。** 这条路径使用原有的 TFR 地区规则。游戏直接启动时曾在隔离测试中接受 `-userdir`。本机 Steam 清单也提供跳过启动器的选项。两者组合能否从 Steam 加载这个目录仍待实测。它不接管空军、铁路或海域计算。
+
+先按上节构建编译器。在仓库根目录运行以下命令。目录必须尚不存在，父目录必须存在。生成器不会修改 Steam 启动选项或当前播放集。
+
+```sh
+profile="$HOME/Documents/HOI4-TFR-singleplayer"
+python3 -B macos/runtime/steam_profile.py create "$profile" --compiler "$compiler"
+python3 -B macos/runtime/steam_profile.py status "$profile"
+```
+
+- 生成器复制创意工坊描述文件和 DLC 选择，在独立目录的 `dlc_load.json` 末尾选中本地规则包。日常目录中的设置、存档和启动器数据库都不复制。新目录不含试跑用的计时、加兵或日志脚本。
+- `ready` 为真只说明本地文件、顺序和来源通过核对。若要在检查点实测，使用 Steam 的“跳过启动器”选项，并在启动选项里加入输出中 `launch_option` 的值，例如 `-userdir="/完整路径/HOI4-TFR-singleplayer"`。保留已有的其他选项，不能同时指定两个用户目录。
+- 进入单机后再执行 `python3 -B macos/runtime/steam_profile.py status "$profile" --require-loaded`。没有当前目录下的新日志、对应的规则版本和单机记录时返回失败。即使通过也只能说明加载了规则包。
+- 播放集或创意工坊更新后，先重查 `ready`。目录不会自行更新。如已过期，在新的空路径重新生成。停用时移除这一个启动参数，恢复原来的启动入口。新目录内可能有独立的存档，请保留它。
+
 ## 可选的图标 Mod
 
 旧的 **HOI4 Mac Runtime** 仅调整地图图标分组。游戏原版的 `common/defines/00_graphics.lua` 将 `MAPICON_GROUP_PASSES` 设为 20，The Fire Rises 将它设为 10。Mod 在数值高于 6 时调低到 6。大量调动或缩放时图标可能更晚聚合。这不表示帧率或过日速度会提升 40%。C++ 空军算法仍只在离线程序中运行。

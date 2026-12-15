@@ -2,12 +2,14 @@
 
 from pathlib import Path
 import random
+import json
 import subprocess
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
 import rule_mod
+import steam_profile
 import test_rule_mod
 
 COMPILER = sys.argv.pop(1)
@@ -62,6 +64,40 @@ class StateCompiler(unittest.TestCase):
         self.assertFalse(fixture.status()["loaded_in_last_game"])
         self.assertEqual(rule_mod.remove(fixture.home), "removed")
         self.assertEqual(before, fixture.manifest.read_bytes())
+
+    def test_steam_profile_is_isolated(self):
+        fixture = test_rule_mod.LocalRules()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        source, root = fixture.home, fixture.root
+        before = fixture.manifest.read_bytes()
+        for name in ("settings.txt", "launcher-v2.sqlite", "campaign.hoi4"):
+            (source / name).write_text("leave here")
+        dest = source.parent / "Steam test profile"
+        info = steam_profile.prepare(source, dest, COMPILER, root)
+        self.assertTrue(info["ready"] and info["selected_last"])
+        self.assertFalse(info["loaded_in_last_game"])
+        self.assertEqual(info["launch_option"], f'-userdir="{dest.resolve()}"')
+        self.assertEqual({p.name for p in dest.iterdir()}, {"mod", "dlc_load.json"})
+        self.assertEqual(
+            json.loads((dest / "dlc_load.json").read_bytes())["enabled_mods"],
+            [*fixture.mods, rule_mod.REF],
+        )
+        self.assertFalse(fixture.folder.exists())
+        self.assertEqual(fixture.manifest.read_bytes(), before)
+        (dest / "keep.hoi4").write_text("existing")
+        with self.assertRaises(ValueError):
+            steam_profile.prepare(source, dest, COMPILER, root)
+        self.assertEqual((dest / "keep.hoi4").read_text(), "existing")
+        fixture.choose(fixture.mods[:1])
+        stale = steam_profile.check(source, dest, root)
+        self.assertFalse(stale["ready"] or stale["source_matches"])
+        self.assertNotIn("launch_option", stale)
+        fixture.choose(fixture.mods)
+        (root / "3350890356" / rule_mod.state_overlay.TRIGGER).write_bytes(
+            (root / "3350890356" / rule_mod.state_overlay.TRIGGER).read_bytes() + b" # change"
+        )
+        self.assertFalse(steam_profile.check(source, dest, root)["ready"])
 
     def test_no_partial_publication(self):
         cases = (
