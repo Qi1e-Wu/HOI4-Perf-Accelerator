@@ -39,6 +39,11 @@ int32_t AirSnapshot::copy(HpaFrame stamp, Rows rows, uint32_t countries, uint32_
         if (!readable(row, countries)) return HPA_INVALID;
         if (row.wings.size() > HPA_AIR_WINGS - wings) return HPA_LIMIT;
         wings += row.wings.size();
+    }
+    const auto group = std::min(step, 64u);
+    if (step && (!wings || countries < 4 * group || air::mostly_filled(rows, countries)))
+        return HPA_AIR_PREFER_ORIGINAL;
+    for (const auto& row : rows) {
         for (const auto& w : row.wings) {
             if (w.targets.size() > HPA_AIR_TARGETS - targets) return HPA_LIMIT;
             targets += w.targets.size();
@@ -53,9 +58,8 @@ int32_t AirSnapshot::copy(HpaFrame stamp, Rows rows, uint32_t countries, uint32_
         // scans each wing list again for every group of up to 64 countries.
         // Demand multiple groups and at least four visits per flag before
         // paying to gather and recheck the entire strided table.
-        const auto group = std::min(step, 64u);
-        if (!possible || countries < 4 * group || active_targets < 4 * group * rows.size() ||
-            air::mostly_filled(rows, countries)) return HPA_AIR_PREFER_ORIGINAL;
+        if (!possible || active_targets < 4 * group * rows.size())
+            return HPA_AIR_PREFER_ORIGINAL;
     }
     try {
         // Size the output once. Keep the allocation across phases.

@@ -160,6 +160,9 @@ target_include_directories(mac_air_snapshot PUBLIC native)
 target_compile_features(mac_air_snapshot PUBLIC cxx_std_20)
 target_link_libraries(mac_air_snapshot PRIVATE mac_options)
 
+add_executable(hoi4_air_adapter_bench EXCLUDE_FROM_ALL air_adapter_bench.cpp)
+target_link_libraries(hoi4_air_adapter_bench PRIVATE mac_air_snapshot hoi4_air_adapter mac_scenarios)
+
 if(BUILD_TESTING)
     add_library(bad_compute SHARED tests/bad_compute.c)
     target_include_directories(bad_compute PRIVATE native)
