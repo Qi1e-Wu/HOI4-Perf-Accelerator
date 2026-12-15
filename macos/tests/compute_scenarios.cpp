@@ -14,6 +14,27 @@ using namespace hoi4::fixture;
 
 const auto* api = hpa_get_api(HPA_ABI_V1, sizeof(HpaApi));
 
+const auto* v2 = reinterpret_cast<const HpaApiV2*>(hpa_get_api(HPA_ABI_V2, sizeof(HpaApiV2)));
+
+void plan(HpaFrame frame, const HpaAir& a, const std::vector<uint8_t>& expected) {
+    const uint32_t width = (a.regions + 63) / 64;
+    const HpaAirRoster roster{a.countries, a.regions, a.wing_count, a.target_count,
+                              a.wings_per_region, a.wings, a.targets};
+    std::vector<uint64_t> words(a.countries * width, UINT64_MAX);
+    CHECK(v2 && v2->prepare_air(frame, &roster, words.data(), words.size()) == HPA_OK);
+    for (uint32_t c = 0; c < a.countries; ++c) {
+        for (uint32_t r = 0; r < width * 64; ++r) {
+            const auto bit = (words[c * width + r / 64] >> (r % 64)) & 1;
+            if (r >= a.regions) {
+                CHECK(!bit);
+                continue;
+            }
+            const auto i = r * a.countries + c;
+            CHECK((a.flags[i] ? a.flags[i] : bit) == expected[i]);
+        }
+    }
+}
+
 void air(Case id, HpaFrame frame) {
     auto world = make_world(id);
     std::vector<uint32_t> sizes;
@@ -32,6 +53,7 @@ void air(Case id, HpaFrame frame) {
                  uint32_t(flags.size()), sizes.data(), wings.data(), targets.data(), flags.data()};
     std::vector<uint8_t> result(flags.size(), 42);
     CHECK(api->air(frame, &input, result.data(), result.size()) == HPA_OK);
+    plan(frame, input, result);
     for (uint32_t r = 0; r < regions; ++r)
         CHECK(std::equal(world.storage[r].expected.begin(), world.storage[r].expected.end(),
                          result.begin() + r * countries));
@@ -67,11 +89,28 @@ void boundaries(HpaFrame f) {
                      sizes, wings.data(), targets.data(), flags.data()};
         CHECK(api->air(f, &input, result.data(), result.size()) == HPA_OK);
         CHECK(result == expected);
+        plan(f, input, expected);
         // A malformed last wing must be rejected even on the no-writes path.
         for (auto& w : wings) w.active = 0;
         wings.back().target_count = UINT32_MAX;
         CHECK(api->air(f, &input, result.data(), result.size()) == HPA_INVALID);
         CHECK(result == expected);
+    }
+}
+
+void region_boundaries(HpaFrame f) {
+    for (uint32_t count : {1, 63, 64, 65, 128, 513, 4096}) {
+        constexpr uint32_t n = 67;
+        std::vector<uint32_t> sizes(count, 1);
+        std::vector<HpaWing> wings(count, {0, 1, 1, 1});
+        std::vector<int32_t> targets;
+        std::vector<uint8_t> flags(n * count), expected(n * count);
+        for (uint32_t r = 0; r < count; ++r) {
+            targets.push_back(1 + r % (n - 1));
+            expected[r * n + targets.back()] = 1;
+        }
+        plan(f, {n, count, count, count, n * count, sizes.data(), wings.data(), targets.data(),
+                 flags.data()}, expected);
     }
 }
 
@@ -163,6 +202,7 @@ int main() {
     CHECK(api && api->begin(&frame) == HPA_OK);
     for (auto s : scenarios) air(s.id, frame);
     boundaries(frame);
+    region_boundaries(frame);
     contention(frame);
     CHECK(api->end(frame) == HPA_OK);
     for (auto id : {Case::A, Case::B, Case::C, Case::D, Case::E}) {

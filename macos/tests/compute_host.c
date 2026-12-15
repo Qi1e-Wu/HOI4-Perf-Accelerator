@@ -54,6 +54,41 @@ static void check_air(const HpaApi *api, HpaFrame frame) {
     CHECK(api->air(frame, &no_wings, result, 4) == HPA_OK && !memcmp(result, flags, 4));
 }
 
+static void check_plan(const HpaApiV2 *api, HpaFrame frame, HpaFrame stale) {
+    uint32_t sizes[] = {3, 0, 1};
+    HpaWing wings[] = {{0, 2, 1, 0}, {1, 5, 1, 1}, {1, 1, 0, 1}, {2, 1, 1, 1}};
+    int32_t targets[] = {0, 2, -1, 2, 3, 1, 4, 1, 0};
+    HpaAirRoster a = {4, 3, 4, 9, sizes, wings, targets};
+    uint64_t out[4] = {17, 17, 17, 17};
+    const uint64_t expected[] = {4, 0, 0, 1};
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_OK);
+    CHECK(!memcmp(out, expected, sizeof out));
+    CHECK(api->prepare_air(stale, &a, out, 4) == HPA_STALE);
+    CHECK(api->prepare_air(frame, NULL, out, 4) == HPA_INVALID);
+    CHECK(api->prepare_air(frame, &a, NULL, 4) == HPA_INVALID);
+    CHECK(api->prepare_air(frame, &a, out, 3) == HPA_INVALID);
+    CHECK(api->prepare_air(frame, &a, out, UINT32_MAX) == HPA_INVALID);
+    a.regions = UINT32_MAX;
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_LIMIT);
+    a.regions = 3;
+    a.targets = NULL;
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_INVALID);
+    a.targets = targets;
+    wings[3].active = 2;
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_INVALID);
+    wings[3].active = 0;
+    wings[3].target_count = UINT32_MAX;
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_INVALID);
+    CHECK(!memcmp(out, expected, sizeof out));
+    wings[3].target_count = 1;
+    wings[0].active = 0;
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_OK);
+    CHECK(out[0] == 0 && out[1] == 0 && out[2] == 1 && out[3] == 1);
+    wings[1].active = 0;
+    CHECK(api->prepare_air(frame, &a, out, 4) == HPA_OK);
+    CHECK(!(out[0] | out[1] | out[2] | out[3]));
+}
+
 static void check_rail(const HpaApi *api, HpaFrame frame) {
     HpaLink links[] = {{0, 1, 4}, {1, 2, 0}, {0, 2, 6}};
     HpaQuery requests[] = {{0, 2}, {0, 1}, {0, 3}};
@@ -133,6 +168,9 @@ int main(int argc, char **argv) {
     CHECK(get && !get(0, sizeof(HpaApi)) && !get(HPA_ABI_V1, sizeof(HpaApi) - 1));
     const HpaApi *api = get(HPA_ABI_V1, sizeof(HpaApi));
     CHECK(api && api->version == HPA_ABI_V1 && api->bytes == sizeof(HpaApi));
+    CHECK(!get(HPA_ABI_V2, sizeof(HpaApi)) && !get(HPA_ABI_V1, sizeof(HpaApiV2)));
+    const HpaApiV2 *v2 = (const HpaApiV2 *)get(HPA_ABI_V2, sizeof(HpaApiV2));
+    CHECK(v2 && v2->base.version == HPA_ABI_V2 && v2->base.bytes == sizeof(*v2));
     HpaFrame last = {0, 0};
     CHECK(api->begin(NULL) == HPA_INVALID);
     HpaRail empty = {1, 0, 0, NULL, NULL};
@@ -152,6 +190,7 @@ int main(int argc, char **argv) {
         CHECK(api->rail(last, NULL, NULL, 0, NULL) == HPA_STALE);
         CHECK(api->sea(last, NULL, NULL, 0, NULL) == HPA_STALE);
         check_air(api, frame);
+        check_plan(v2, frame, last);
         check_rail(api, frame);
         check_sea(api, frame);
         CHECK(api->end(frame) == HPA_OK && api->end(frame) == HPA_STALE);

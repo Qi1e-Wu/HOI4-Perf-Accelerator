@@ -45,14 +45,16 @@ inline constexpr std::size_t max_snapshot_bytes = 16u << 20;
 // Already flattened by a cooperating caller. Region and wing counts partition
 // the next array. All input spans and the output must remain disjoint and stable.
 inline constexpr std::uint32_t max_flat_countries = 4096;
-struct FlatPhase {
+struct FlatRoster {
     std::span<const std::uint32_t> wing_counts;
     std::span<const HpaWing> wings;
     std::span<const std::int32_t> targets;
-    std::span<const std::uint8_t> flags;
 };
-[[nodiscard]] bool update_flat(const FlatPhase& input, std::uint32_t countries,
+[[nodiscard]] bool update_flat(const FlatRoster& input, std::uint32_t countries,
+                               std::span<const std::uint8_t> flags,
                                std::span<std::uint8_t> output) noexcept;
+[[nodiscard]] bool prepare_flat(const FlatRoster& input, std::uint32_t countries,
+                                std::span<std::uint64_t> words) noexcept;
 
 // One complete, isolated update. Inputs must be stable for the entire call.
 // Flags must be disjoint, with no observers until the update finishes.

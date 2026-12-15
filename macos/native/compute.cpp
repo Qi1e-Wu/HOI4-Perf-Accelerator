@@ -15,6 +15,8 @@ namespace {
 using namespace hoi4;
 
 // Keep C and C++ layout stable on both supported 64-bit architectures.
+static_assert(std::is_standard_layout_v<HpaApiV2> && offsetof(HpaApiV2, base) == 0);
+static_assert(HPA_AIR_COUNTRIES == air::max_flat_countries);
 static_assert(sizeof(HpaWing) == 12 && offsetof(HpaWing, active) == 8);
 static_assert(sizeof(HpaLink) == 12 && sizeof(HpaQuery) == 8 && sizeof(HpaDistance) == 16);
 static_assert(sizeof(HpaZone) == 4 && sizeof(HpaPort) == 4);
@@ -128,22 +130,37 @@ int32_t end_session(HpaFrame f) {
     });
 }
 
-int32_t air_phase(HpaFrame f, const HpaAir* a, uint8_t* out, uint32_t n) {
-    return guarded([&](State& state) {
-        if (!state.current(f)) return HPA_STALE;
-        if (!a || !out || !a->regions || !a->countries) return HPA_INVALID;
-        if (a->regions > 4096 || a->countries > air::max_flat_countries ||
-            a->wing_count > (1u << 18) ||
-            a->target_count > (1u << 20)) return HPA_LIMIT;
-        if (n != a->regions * a->countries || a->flag_count != n ||
-            !a->wings_per_region || !a->flags || (a->wing_count && !a->wings) ||
-            (a->target_count && !a->targets)) return HPA_INVALID;
+template<class T>
+int32_t decode(const T* a, air::FlatRoster& roster) {
+    if (!a || !a->regions || !a->countries) return HPA_INVALID;
+    if (a->regions > HPA_AIR_REGIONS || a->countries > HPA_AIR_COUNTRIES ||
+        a->wing_count > HPA_AIR_WINGS || a->target_count > HPA_AIR_TARGETS) return HPA_LIMIT;
+    if (!a->wings_per_region || (a->wing_count && !a->wings) || (a->target_count && !a->targets))
+        return HPA_INVALID;
+    roster = {{a->wings_per_region, a->regions}, {a->wings, a->wing_count},
+              {a->targets, a->target_count}};
+    return HPA_OK;
+}
 
-        const air::FlatPhase phase{{a->wings_per_region, a->regions},
-                                   {a->wings, a->wing_count},
-                                   {a->targets, a->target_count},
-                                   {a->flags, n}};
-        return air::update_flat(phase, a->countries, {out, n}) ? HPA_OK : HPA_INVALID;
+int32_t air_phase(HpaFrame f, const HpaAir* a, uint8_t* out, uint32_t n) {
+    return guarded([&](State& state) -> int32_t {
+        if (!state.current(f)) return HPA_STALE;
+        air::FlatRoster roster;
+        if (const auto status = decode(a, roster); status != HPA_OK) return status;
+        if (!out || !a->flags || n != a->regions * a->countries || a->flag_count != n)
+            return HPA_INVALID;
+        return air::update_flat(roster, a->countries, {a->flags, n}, {out, n})
+               ? HPA_OK : HPA_INVALID;
+    });
+}
+
+int32_t prepare_air(HpaFrame f, const HpaAirRoster* a, uint64_t* words, uint32_t n) {
+    return guarded([&](State& state) -> int32_t {
+        if (!state.current(f)) return HPA_STALE;
+        air::FlatRoster roster;
+        if (const auto status = decode(a, roster); status != HPA_OK) return status;
+        if (!words || n != a->countries * ((a->regions + 63) / 64)) return HPA_INVALID;
+        return air::prepare_flat(roster, a->countries, {words, n}) ? HPA_OK : HPA_INVALID;
     });
 }
 
@@ -196,5 +213,8 @@ int32_t sea_map(HpaFrame f, const HpaSea* s, HpaZone* out, uint32_t n, uint32_t*
 const HpaApi* hpa_get_api(uint32_t version, uint32_t bytes) {
     static constexpr HpaApi api{HPA_ABI_V1, sizeof(HpaApi), begin_session, advance, end_session,
                                 air_phase, railway, sea_map};
+    static constexpr HpaApiV2 v2{{HPA_ABI_V2, sizeof(HpaApiV2), begin_session, advance,
+                                  end_session, air_phase, railway, sea_map}, prepare_air};
+    if (version == v2.base.version && bytes == v2.base.bytes) return &v2.base;
     return version == api.version && bytes == api.bytes ? &api : nullptr;
 }

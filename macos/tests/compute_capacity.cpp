@@ -51,6 +51,13 @@ struct Air {
     void run(HpaFrame frame) {
         HpaAir in{count, count, wing_count, target_count, count * count, sizes.data(),
                   wings.data(), targets.data(), flags.data()};
+        const auto* v2 = reinterpret_cast<const HpaApiV2*>(hpa_get_api(HPA_ABI_V2, sizeof(HpaApiV2)));
+        const HpaAirRoster roster{count, count, wing_count, target_count, sizes.data(),
+                                  wings.data(), targets.data()};
+        std::vector<uint64_t> plan(count * (count / 64), UINT64_MAX);
+        CHECK(v2 && v2->prepare_air(frame, &roster, plan.data(), plan.size()) == HPA_OK);
+        for (uint32_t i = 0; i < plan.size(); ++i)
+            CHECK(plan[i] == (i / (count / 64) == count - 1 ? UINT64_MAX : 0));
         CHECK(api->air(frame, &in, output.data(), output.size()) == HPA_OK);
         for (uint32_t i = 0; i < output.size(); ++i) {
             CHECK(output[i] == (i % count == count - 1));

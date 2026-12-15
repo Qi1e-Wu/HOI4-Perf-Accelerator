@@ -43,15 +43,15 @@ void mask64(Regions regions, uint32_t first, uint32_t end) {
 }
 
 // Called only with a zeroed mask covering [first, first + count).
-inline void target(uint64_t* seen, uint32_t first, uint32_t count, const Region& region,
-                   std::int32_t owner, bool output, std::int32_t id) noexcept {
+inline bool first_match(uint64_t* seen, uint32_t first, uint32_t count,
+                        std::int32_t owner, std::int32_t id) noexcept {
     const auto rel = static_cast<uint32_t>(id) - first;
-    if (rel >= count || id == owner) return;
+    if (rel >= count || id == owner) return false;
     auto& word = seen[rel / 64];
     const auto bit = uint64_t{1} << (rel % 64);
-    if (word & bit) return;
+    if (word & bit) return false;
     word |= bit; // The first match wins even if its output is zero.
-    if (output && !region.flag(first + rel)) region.flag(first + rel) = 1;
+    return true;
 }
 
 // Avoid reading every strided flag when relatively few countries are targeted.
@@ -71,8 +71,10 @@ void by_target(Regions regions, uint32_t first, uint32_t end) {
             std::array<uint64_t, 8> seen{};
             for (const auto& wing : region.wings) {
                 if (!wing.active) continue;
-                for (const auto& t : wing.targets)
-                    target(seen.data(), first, count, region, wing.owner, wing.output, t.id);
+                for (const auto& t : wing.targets) {
+                    if (first_match(seen.data(), first, count, wing.owner, t.id) &&
+                        wing.output && !region.flag(t.id)) region.flag(t.id) = 1;
+                }
             }
         }
         first += count;
@@ -124,15 +126,9 @@ void snapshot(Regions regions, uint32_t countries, uint32_t step) {
         first = end;
     }
 }
-} // namespace
 
-bool update_flat(const FlatPhase& input, uint32_t countries,
-                 std::span<std::uint8_t> output) noexcept {
-    if (!countries || countries > max_flat_countries || input.wing_counts.empty() ||
-        input.flags.size() != output.size() || output.size() % countries ||
-        input.wing_counts.size() != output.size() / countries)
-        return false;
-
+bool valid(const FlatRoster& input, uint32_t countries, bool& has_writes) noexcept {
+    if (!countries || countries > max_flat_countries || input.wing_counts.empty()) return false;
     // Validate every partition, including inactive wings, before the first
     // store. There are no allocations or other fallible operations after this.
     auto pending = input.wings.size();
@@ -142,33 +138,68 @@ bool update_flat(const FlatPhase& input, uint32_t countries,
     }
     if (pending) return false;
     pending = input.targets.size();
-    bool has_writes = false;
+    has_writes = false;
     for (const auto& w : input.wings) {
         if (w.target_count > pending || w.active > 1 || w.output > 1) return false;
         pending -= w.target_count;
         has_writes |= w.active && w.output && w.target_count;
     }
-    if (pending) return false;
-    std::copy(input.flags.begin(), input.flags.end(), output.begin());
-    if (!has_writes) return true;
+    return !pending;
+}
 
+// The ordered target pass is shared by the V1 flag update and the V2 plan.
+// With no initial flags the plan must consider every non-empty region.
+template<class Record>
+void matches(const FlatRoster& input, uint32_t countries, std::span<const std::uint8_t> flags,
+             Record record) noexcept {
     std::array<uint64_t, (max_flat_countries + 63) / 64> seen;
     std::size_t wing = 0, offset = 0;
-    for (auto count : input.wing_counts) {
-        const Region row{{}, output.first(countries)};
-        output = output.subspan(countries);
+    for (std::size_t r = 0; r < input.wing_counts.size(); ++r) {
+        const auto count = input.wing_counts[r];
         if (!count) continue;
-        const bool full = count >= 32 && std::ranges::find(row.flags, 0) == row.flags.end();
+        bool full = false;
+        if (!flags.empty() && count >= 32) {
+            const auto row = flags.subspan(r * countries, countries);
+            full = std::ranges::find(row, 0) == row.end();
+        }
         std::fill_n(seen.begin(), (countries + 63) / 64, uint64_t{0});
         for (uint32_t i = 0; i < count; ++i) {
             const auto& w = input.wings[wing++];
             if (w.active && !full) {
-                for (const auto id : input.targets.subspan(offset, w.target_count))
-                    target(seen.data(), 0, countries, row, w.owner, w.output, id);
+                for (auto id : input.targets.subspan(offset, w.target_count))
+                    if (first_match(seen.data(), 0, countries, w.owner, id) && w.output)
+                        record(r, static_cast<uint32_t>(id));
             }
             offset += w.target_count;
         }
     }
+}
+} // namespace
+
+bool update_flat(const FlatRoster& input, uint32_t countries,
+                 std::span<const std::uint8_t> flags, std::span<std::uint8_t> output) noexcept {
+    bool has_writes;
+    if (!valid(input, countries, has_writes) || flags.size() != output.size() ||
+        output.size() % countries || input.wing_counts.size() != output.size() / countries)
+        return false;
+    std::copy(flags.begin(), flags.end(), output.begin());
+    if (has_writes) matches(input, countries, flags, [&](std::size_t r, uint32_t c) {
+        auto& flag = output[r * countries + c];
+        if (!flag) flag = 1;
+    });
+    return true;
+}
+
+bool prepare_flat(const FlatRoster& input, uint32_t countries,
+                  std::span<std::uint64_t> words) noexcept {
+    bool has_writes;
+    if (!valid(input, countries, has_writes)) return false;
+    const auto stride = (input.wing_counts.size() - 1) / 64 + 1;
+    if (words.size() % countries || words.size() / countries != stride) return false;
+    std::ranges::fill(words, uint64_t{0});
+    if (has_writes) matches(input, countries, {}, [&](std::size_t r, uint32_t c) {
+        words[c * stride + r / 64] |= uint64_t{1} << (r % 64);
+    });
     return true;
 }
 
