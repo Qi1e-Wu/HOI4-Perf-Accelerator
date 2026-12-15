@@ -1,9 +1,14 @@
 """Differential tests for the finite-set compiler, with no game installed."""
 
+from pathlib import Path
 import random
 import subprocess
 import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runtime"))
+import rule_mod
+import test_rule_mod
 
 COMPILER = sys.argv.pop(1)
 
@@ -43,6 +48,20 @@ class StateCompiler(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.decode("ascii").splitlines(), expected)
+
+    def test_script_package_with_real_compiler(self):
+        fixture = test_rule_mod.LocalRules()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        before = fixture.manifest.read_bytes()
+        source = (fixture.home, "states", fixture.root)
+        self.assertEqual(rule_mod.render(*source, compiler=COMPILER), rule_mod.render(*source))
+        rule_mod.install(*source, compiler=COMPILER)
+        self.assertTrue(fixture.status()["current"])
+        self.assertFalse(fixture.status()["selected_last"])
+        self.assertFalse(fixture.status()["loaded_in_last_game"])
+        self.assertEqual(rule_mod.remove(fixture.home), "removed")
+        self.assertEqual(before, fixture.manifest.read_bytes())
 
     def test_no_partial_publication(self):
         cases = (

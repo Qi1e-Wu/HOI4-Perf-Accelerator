@@ -21,7 +21,7 @@ class Edit:
         return b"AND = { " + b" ".join(tests) + b" }"
 
 
-def apply(raw, edits):
+def apply(raw, edits, *, compiled=None):
     parts = []
     offset = 0
     for edit in edits:
@@ -29,7 +29,8 @@ def apply(raw, edits):
             raise ValueError("overlapping or invalid state edits")
         old = raw[edit.start : edit.end]
         # Retain line numbers for pre-existing engine diagnostics.
-        parts.extend((raw[offset : edit.start], edit.replacement(), re.sub(rb"[^\r\n]", b"", old)))
+        text = compiled[edit] if compiled is not None else edit.replacement()
+        parts.extend((raw[offset : edit.start], text, re.sub(rb"[^\r\n]", b"", old)))
         offset = edit.end
     return b"".join([*parts, raw[offset:]])
 
@@ -132,7 +133,7 @@ class Selectors:
         return tuple(sorted(numbers))
 
 
-def triggers(raw, states):
+def triggers(raw, states, *, program=None):
     """Replace an all-state implication with a conjunction over its literal set."""
     index = Selectors(parse(raw), states)
     edits = []
@@ -156,5 +157,7 @@ def triggers(raw, states):
         terms = limit.value[0].value if children(limit, b"OR") else limit.value
         group = index.resolve(terms)
         if group:
+            if program is not None:
+                program.trigger(index, terms)
             edits.append(Edit(name, loop.offset, loop.end, group))
     return edits

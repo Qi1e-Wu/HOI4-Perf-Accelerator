@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -33,6 +34,33 @@ class LocalRules(unittest.TestCase):
 
     def status(self):
         return rule_mod.status(self.home, self.root)
+
+    def test_refuse_wrong_compiler_results_before_installing(self):
+        before = self.manifest.read_bytes()
+        index = b"AND = { 2 = { is_fully_controlled_by = ROOT } }\n"
+        target = b"targets = { 7 } \n"
+        for code, output in ((0, b""), (0, index + target), (0, target * 3), (1, target)):
+            result = subprocess.CompletedProcess([], code, stdout=output)
+            with self.subTest(code=code, output=output), patch(
+                "state_native.subprocess.run", return_value=result
+            ) as run:
+                with self.assertRaises(ValueError):
+                    rule_mod.install(self.home, "states", self.root, compiler=__file__)
+                run.assert_called_once()
+                # Aliases must reach the compiler before their use, without
+                # being replaced by an already flattened reference answer.
+                self.assertEqual(
+                    run.call_args.kwargs["input"].splitlines(),
+                    [b"3 4", b"2 4 7", b"A 3 7 2 2", b"A 2 4 -1", b"T 1 -2", b"D 1 7"],
+                )
+        with patch("state_native.subprocess.run", side_effect=subprocess.TimeoutExpired([], 15)):
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                rule_mod.install(self.home, "states", self.root, compiler=__file__)
+        with self.assertRaises(ValueError):
+            rule_mod.install(self.home, "ai", self.root, compiler=__file__)
+        self.assertFalse(self.external.exists())
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.manifest.read_bytes(), before)
 
     def test_selection_and_fresh_engine_evidence_are_different(self):
         self.assertFalse(self.status()["installed"])

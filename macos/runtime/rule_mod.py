@@ -47,10 +47,12 @@ def describe(folder, mode, source, content):
     return name, data, data + f'path="{where}"\n'.encode()
 
 
-def render(home, mode, root=ai_overlay.DEFAULT_ROOT):
+def render(home, mode, root=ai_overlay.DEFAULT_ROOT, *, compiler=None):
     order, _ = selection(home)
+    if compiler is not None and mode != "states":
+        raise ValueError("a native state compiler requires states mode")
     if mode == "states":
-        output, info = state_overlay.build(home, order, "indexed", root)
+        output, info = state_overlay.build(home, order, "indexed", root, compiler=compiler)
         files = output
         if set(files) != {state_overlay.DECISION, state_overlay.TRIGGER}:
             raise ValueError("unexpected TFR state files")
@@ -109,9 +111,9 @@ def inspect(home):
     return mode, name, {**files, META: raw}, descriptor
 
 
-def install(home, mode, root=ai_overlay.DEFAULT_ROOT):
+def install(home, mode, root=ai_overlay.DEFAULT_ROOT, *, compiler=None):
     current = inspect(home)
-    name, files, external = render(home, mode, root)
+    name, files, external = render(home, mode, root, compiler=compiler)
     if current:
         if current != (mode, name, files, external):
             raise ValueError("disable and remove the existing local copy before rebuilding")
@@ -188,7 +190,13 @@ def status(home, root=ai_overlay.DEFAULT_ROOT):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cmds = cli.add_subparsers(dest="action", required=True)
-    cmds.add_parser("install").add_argument("mode", choices=OPTIONS)
+    install_cmd = cmds.add_parser("install")
+    install_cmd.add_argument("mode", choices=OPTIONS)
+    install_cmd.add_argument(
+        "--compiler", type=Path, help="local hoi4_state_compiler (states only)"
+    )
+    check = cmds.add_parser("check-states", help="verify compiled scripts without installing")
+    check.add_argument("--compiler", type=Path, required=True)
     cmds.add_parser("status").add_argument(
         "--require-loaded",
         action="store_true",
@@ -202,6 +210,11 @@ def main():
             and json.loads((GAME / "launcher-settings.json").read_text())["rawVersion"] != VERSION
         ):
             raise ValueError(f"only HOI4 {VERSION} is supported")
+        if args.action == "check-states":
+            order, _ = selection(evidence.USER)
+            _, info = state_overlay.build(evidence.USER, order, "indexed", compiler=args.compiler)
+            print(json.dumps(info, indent=2))
+            return 0
         if args.action == "status":
             data = status(evidence.USER)
             print(json.dumps(data, indent=2))
@@ -211,7 +224,7 @@ def main():
         if subprocess.run(["/usr/bin/pgrep", "-x", "hoi4"], capture_output=True).returncode != 1:
             raise ValueError("close HOI4 before changing local mod files")
         if args.action == "install":
-            print(install(evidence.USER, args.mode))
+            print(install(evidence.USER, args.mode, compiler=args.compiler))
             print(
                 "Experimental. Use a dedicated single-player playset. Enable last and check for updates before each launch."
             )

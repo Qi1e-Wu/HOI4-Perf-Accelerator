@@ -24,6 +24,30 @@ python3 -B rule_mod.py status
 - **创意工坊更新后不会自动同步。** 如果 `current` 为假或校验失败，先在启动器停用该包。关闭游戏和启动器后使用 `python3 -B rule_mod.py remove` 移除原有副本，再从原播放集生成。安装器遇到未知文件、用户改动或链接会拒绝覆盖和删除。返回未选择该包的播放集并重启即可停用。
 - `trial.py` 会从试跑副本中去除已识别的本地规则包。它只从原始创意工坊来源重新生成指定实验，保持对照组干净。
 
+## 用 C++ 预先计算地区候选表
+
+这条路径只处理上文的 `states` 包。编译器读取固定地区编号和已核实的别名关系，用 SDK 位图求并集、去重，输出游戏可读的决议目标和地区条件。游戏每次执行时仍查询实时控制权。生成文件应当与原有 Python 版本逐字节一致，两种生成方式在游戏中执行相同的规则，不能据此预期额外提速。
+
+以下命令从仓库根目录执行，仅构建工具并检查当前播放集。它不会安装 Mod、启动游戏或修改启动选项。需要先初始化[构建说明](../README.md#构建和验证)中的两个子模块。
+
+```sh
+dir=build/macos-arm64
+cmake -S . -B "$dir" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build "$dir" --parallel --target hoi4_state_compiler
+compiler="$dir/macos/hoi4_state_compiler"
+python3 -B macos/runtime/rule_mod.py check-states --compiler "$compiler"
+```
+
+命令输出地图版本摘要、决议数量和控制权触发器数量。编译器返回的每一项都要经过 Python 对照。遇到缺项、内容不一致、超时或来源冲突会停止。仅向 `--compiler` 传入自己构建的程序。
+
+若决定在独立单机播放集使用，关闭游戏和启动器后执行以下命令，再按前文说明把本地包放在播放集末尾。
+
+```sh
+python3 -B macos/runtime/rule_mod.py install states --compiler "$compiler"
+```
+
+此后 Steam 启动时，游戏按所选播放集读取生成好的文本。不会运行编译器，也不会调用[实时计算库](../native/README.md)。创意工坊更新后仍需重新检查来源和内容。
+
 ## 可选的图标 Mod
 
 旧的 **HOI4 Mac Runtime** 仅调整地图图标分组。游戏原版的 `common/defines/00_graphics.lua` 将 `MAPICON_GROUP_PASSES` 设为 20，The Fire Rises 将它设为 10。Mod 在数值高于 6 时调低到 6。大量调动或缩放时图标可能更晚聚合。这不表示帧率或过日速度会提升 40%。C++ 空军算法仍只在离线程序中运行。

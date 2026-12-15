@@ -7,6 +7,7 @@ import re
 
 from ai_overlay import DEFAULT_ROOT, LIMIT, digest, read_file, workshop
 import state_index
+import state_native
 
 STATES = "history/states"
 DECISIONS = "common/decisions"
@@ -81,14 +82,17 @@ def sources(profile, mods, root):
     return effective, states, digest(versions)
 
 
-def build(profile, mods, mode, root=DEFAULT_ROOT):
+def build(profile, mods, mode, root=DEFAULT_ROOT, *, compiler=None):
     if mode not in MODES:
         raise ValueError("unknown map index mode")
     contents, states, revision = sources(profile, mods, root)
     original = {k: contents[k] for k in (DECISION, TRIGGER)}
+    if compiler is not None and mode != "indexed":
+        raise ValueError("native compilation only supports the indexed map layer")
+    program = state_native.Program(states) if compiler is not None else None
     changes = {
         DECISION: state_index.decisions(original[DECISION], states),
-        TRIGGER: state_index.triggers(original[TRIGGER], states),
+        TRIGGER: state_index.triggers(original[TRIGGER], states, program=program),
     }
     if not all(0 < len(edits) <= 96 for edits in changes.values()):
         raise ValueError("unexpected number of TFR state rules")
@@ -105,7 +109,12 @@ def build(profile, mods, mode, root=DEFAULT_ROOT):
             matches = re.findall(rb"\b([A-Za-z0-9_]+)\s*=\s*\{", re.sub(rb"#[^\r\n]*", b"", data))
             if any(name.lower() in names for name in matches):
                 raise ValueError("conflicting map rule")
-    indexed = {k: state_index.apply(raw, changes[k]) for k, raw in original.items()}
+    compiled = None
+    if program is not None:
+        compiled = program.compile(compiler, changes[TRIGGER], changes[DECISION])
+    indexed = {
+        k: state_index.apply(raw, changes[k], compiled=compiled) for k, raw in original.items()
+    }
     output = original if mode == "control" else indexed.copy()
     if mode == "probe":
         import state_probe
