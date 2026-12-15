@@ -1,4 +1,5 @@
 #include "compute.h"
+#include "check.hpp"
 #include "scenarios.hpp"
 
 #include <algorithm>
@@ -10,10 +11,6 @@
 
 namespace {
 using namespace hoi4::fixture;
-
-#define CHECK(x) do { if (!(x)) { \
-    std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); std::exit(1); \
-} } while (0)
 
 const auto* api = hpa_get_api(HPA_ABI_V1, sizeof(HpaApi));
 
@@ -106,28 +103,6 @@ void sea(const Forces& units, HpaFrame& frame) {
     }
 }
 
-// Exercise the maximum layout. Keeping every country would exceed the
-// per-map budget. The newest country should be warm, the oldest evicted.
-void eviction(HpaFrame frame) {
-    constexpr uint32_t provinces = 65536, areas = 8192;
-    std::vector<uint16_t> layout(provinces, UINT16_MAX);
-    std::vector<HpaPort> ports(provinces);
-    for (uint32_t i = 0; i < provinces; ++i) ports[i] = {uint16_t(i), uint16_t(i % areas)};
-    std::vector<HpaZone> zones(areas), out(provinces);
-    auto visit = [&](uint32_t country, uint32_t expected) {
-        zones.front().supply = int16_t(country);
-        zones.back().avoid = int16_t(country + 3);
-        HpaSea s{country, areas, provinces, provinces, layout.data(), zones.data(), ports.data()};
-        uint32_t change = 0;
-        CHECK(api->sea(frame, &s, out.data(), out.size(), &change) == HPA_OK);
-        CHECK(change == expected && out.front().supply == int16_t(country));
-        CHECK(out.back().avoid == int16_t(country + 3));
-    };
-    for (uint32_t i = 0; i < 80; ++i) visit(i, HPA_REBUILT);
-    visit(79, HPA_UNCHANGED);
-    visit(0, HPA_REBUILT);
-}
-
 void contention(HpaFrame frame) {
     auto worker = [frame] {
         const uint32_t empty = 0;
@@ -150,7 +125,6 @@ int main() {
     CHECK(api && api->begin(&frame) == HPA_OK);
     for (auto s : scenarios) air(s.id, frame);
     contention(frame);
-    eviction(frame);
     CHECK(api->end(frame) == HPA_OK);
     for (auto id : {Case::A, Case::B, Case::C, Case::D, Case::E}) {
         CHECK(api->begin(&frame) == HPA_OK);

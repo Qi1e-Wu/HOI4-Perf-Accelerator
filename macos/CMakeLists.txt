@@ -135,6 +135,10 @@ if(BUILD_TESTING)
     add_executable(test_compute_scenarios tests/compute_scenarios.cpp)
     target_link_libraries(test_compute_scenarios PRIVATE hoi4_compute mac_scenarios Threads::Threads)
     add_test(NAME native_scenarios COMMAND test_compute_scenarios)
+
+    add_executable(test_compute_capacity tests/compute_capacity.cpp)
+    target_link_libraries(test_compute_capacity PRIVATE hoi4_compute mac_options)
+    add_test(NAME native_capacity COMMAND test_compute_capacity)
 endif()
 
 # Independent of the real-time ABI. Output is standard game script text.
