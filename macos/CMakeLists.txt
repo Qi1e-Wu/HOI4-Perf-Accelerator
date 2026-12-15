@@ -136,3 +136,11 @@ if(BUILD_TESTING)
     target_link_libraries(test_compute_scenarios PRIVATE hoi4_compute mac_scenarios Threads::Threads)
     add_test(NAME native_scenarios COMMAND test_compute_scenarios)
 endif()
+
+# Independent of the real-time ABI. Output is standard game script text.
+add_executable(hoi4_state_compiler native/state_compiler.cpp)
+target_link_libraries(hoi4_state_compiler PRIVATE mac_options)
+if(BUILD_TESTING)
+    add_test(NAME state_compiler COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/state_compiler.py" "$<TARGET_FILE:hoi4_state_compiler>")
+endif()
