@@ -1,9 +1,15 @@
 /* A plain C host. No static link to the SDK or the implementation. */
 #include "compute.h"
 #include <dlfcn.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+_Static_assert(sizeof(HpaLink) == 12 && sizeof(HpaQuery) == 8, "rail input ABI");
+_Static_assert(sizeof(HpaDistance) == 16 && offsetof(HpaDistance, hops) == 8, "rail output ABI");
+_Static_assert(sizeof(HpaZone) == 4 && offsetof(HpaZone, avoid) == 2, "sea output ABI");
+_Static_assert(sizeof(HpaPort) == 4, "port ABI");
 
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); \
@@ -71,11 +77,14 @@ static void check_rail(const HpaApi *api, HpaFrame frame) {
     distances[1].cost = -33;
     requests[1].to = 4;
     CHECK(api->rail(frame, &r, distances, 3, &s) == HPA_INVALID);
+    requests[1].to = 1;
+    links[1].to = 4;
+    CHECK(api->rail(frame, &r, distances, 3, &s) == HPA_INVALID);
+    links[1].to = 2;
     r.nodes = UINT32_MAX;
     CHECK(api->rail(frame, &r, distances, 3, &s) == HPA_LIMIT);
     CHECK(s.searches == 127 && distances[1].cost == -33);
     r.nodes = 4;
-    requests[1].to = 1;
     links[2].cost = 6;
     /* Leave a warm entry for the next load, which must still start cold. */
     for (int i = 0; i < 3; ++i) CHECK(api->rail(frame, &r, distances, 3, &s) == HPA_OK);
@@ -125,6 +134,11 @@ int main(int argc, char **argv) {
     CHECK(api && api->version == HPA_ABI_V1 && api->bytes == sizeof(HpaApi));
     HpaFrame last = {0, 0};
     CHECK(api->begin(NULL) == HPA_INVALID);
+    HpaRail empty = {1, 0, 0, NULL, NULL};
+    HpaRailStats stats;
+    CHECK(api->begin(&last) == HPA_OK);
+    CHECK(api->rail(last, &empty, NULL, 0, &stats) == HPA_OK && stats.searches == 0);
+    CHECK(api->end(last) == HPA_OK);
     for (int i = 0; i < 2; ++i) {
         HpaFrame frame = {0, 0};
         CHECK(api->begin(&frame) == HPA_OK && frame.session != last.session);

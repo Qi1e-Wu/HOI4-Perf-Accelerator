@@ -26,7 +26,7 @@ Projection::Projection(std::span<const uint16_t> layout, uint16_t regions)
 Projection::Projection(std::shared_ptr<const Layout> layout) : layout_(std::move(layout)) {
     if (!layout_) throw std::invalid_argument("missing naval layout");
     last_.resize(layout_->members_.size());
-    values_.resize(layout_->port_slot_.size());
+    values_.resize(layout_->port_slot_.size(), no_zone);
 }
 
 Change Projection::update(std::uint64_t session, std::span<const Zone> regions,
@@ -50,7 +50,7 @@ Change Projection::update(std::uint64_t session, std::span<const Zone> regions,
             available[port.province] = 0;
         }
         std::vector<Port> replacement(ports.begin(), ports.end());
-        for (auto port : ports_) values_[port.province] = {};
+        for (auto port : ports_) values_[port.province] = no_zone;
         ports_.swap(replacement);
     }
     for (std::size_t r = 0; r < regions.size(); ++r) {

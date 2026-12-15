@@ -1,7 +1,7 @@
 #ifndef HOI4_MACOS_COMPUTE_H
 #define HOI4_MACOS_COMPUTE_H
 
-#include <stdint.h>
+#include "values.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,14 +42,6 @@ typedef struct {
     const uint8_t *flags;
 } HpaAir;
 
-typedef struct {
-    uint32_t from, to, cost;
-} HpaLink;
-
-typedef struct {
-    uint32_t from, to;
-} HpaQuery;
-
 /* Only effective directed edges that the caller can traverse. */
 typedef struct {
     uint32_t nodes, link_count, query_count;
@@ -58,22 +50,9 @@ typedef struct {
 } HpaRail;
 
 typedef struct {
-    int64_t cost; /* -1 if unreachable */
-    uint32_t hops;
-} HpaDistance;
-
-typedef struct {
     uint64_t row_bytes;
     uint32_t searches, reused_queries, evictions, invalidated, proven;
 } HpaRailStats;
-
-typedef struct {
-    int16_t supply, avoid;
-} HpaZone;
-
-typedef struct {
-    uint16_t province, region;
-} HpaPort;
 
 /* layout[province] is a region index or UINT16_MAX for land.
  * Only land provinces may be ports. Zone values are already calculated. */

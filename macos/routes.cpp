@@ -100,7 +100,7 @@ bool Solver::solve(std::uint64_t session, uint32_t nodes, std::span<const Link> 
         std::any_of(requests.begin(), requests.end(), invalid))
         return false;
     try {
-        std::vector<Distance> result(requests.size());
+        std::vector<Distance> result(requests.size(), no_path);
         if (!result.empty()) {
             const auto graph = build(nodes, links);
             if (!calculate(graph.View(), requests, method == Method::per_request, result, stats))
@@ -134,7 +134,7 @@ static_assert(std::uint64_t{max_nodes - 1} * UINT32_MAX < (UINT64_MAX >> 16));
 constexpr auto unreachable = UINT64_MAX;
 
 Distance unpack(std::uint64_t encoded) noexcept {
-    if (encoded == unreachable) return {};
+    if (encoded == unreachable) return no_path;
     return {static_cast<std::int64_t>(encoded >> 16), static_cast<uint32_t>(encoded & UINT16_MAX)};
 }
 
@@ -251,7 +251,7 @@ bool OriginCache::solve(std::uint64_t session, uint32_t nodes, std::span<const L
             return true;
         }
 
-        std::vector<Distance> result(requests.size());
+        std::vector<Distance> result(requests.size(), no_path);
         std::vector<uint32_t> head(nodes, none), next(requests.size(), none);
         std::size_t new_origins = 0;
         // Consume all hits before any FIFO eviction. No output is published on failure.

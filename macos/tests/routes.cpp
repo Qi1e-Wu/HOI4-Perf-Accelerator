@@ -14,7 +14,7 @@ using namespace hoi4::routes;
 // equal costs with different hop counts, self paths and isolated components.
 std::vector<Distance> reference(uint32_t n, std::span<const Link> links,
                                 std::span<const Request> requests) {
-    std::vector<Distance> table(n * n);
+    std::vector<Distance> table(n * n, Distance{-1, 0});
     for (uint32_t i = 0; i < n; ++i) table[i * n + i] = {0, 0};
     auto improve = [](Distance& old, Distance d) {
         if (old.cost < 0 || std::tie(d.cost, d.hops) < std::tie(old.cost, old.hops)) old = d;

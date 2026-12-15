@@ -1,5 +1,6 @@
 #pragma once
 
+#include "native/values.h"
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -9,14 +10,9 @@ namespace hoi4::naval {
 using std::uint16_t;
 constexpr uint16_t land = UINT16_MAX;
 
-struct Zone {
-    std::int16_t supply = -1, avoid = -1;
-    bool operator==(const Zone&) const = default;
-};
-struct Port {
-    uint16_t province, region;
-    bool operator==(const Port&) const = default;
-};
+using Zone = HpaZone;
+using Port = HpaPort;
+inline constexpr Zone no_zone{-1, -1};
 enum class Change { invalid, rebuilt, updated, unchanged };
 
 // Immutable across countries on one map. No source buffers are retained.

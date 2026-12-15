@@ -54,7 +54,7 @@ void run(Case id) {
         for (auto& step : ticks) {
             auto refresh = [&] {
                 const auto start = Clock::now();
-                std::fill(ref.begin(), ref.end(), Zone{});
+                std::fill(ref.begin(), ref.end(), Zone{-1, -1});
                 for (unsigned i = 0; i < 5000; ++i) ref[i] = step.zone[layout[i]];
                 for (auto p : step.ports) ref[p.province] = step.zone[p.region];
                 full_us += std::chrono::duration<double, std::micro>(Clock::now() - start).count();

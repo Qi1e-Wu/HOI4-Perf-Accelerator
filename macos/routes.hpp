@@ -1,4 +1,5 @@
 #pragma once
+#include "native/values.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -10,19 +11,10 @@ using std::uint32_t;
 
 // Fully decoded directed graph. Each edge already incorporates access and
 // effective cost for this query context. Omit edges that are not traversable.
-struct Link {
-    uint32_t from, to, cost;
-    bool operator==(const Link&) const = default;
-};
-struct Request {
-    uint32_t from, to;
-    bool operator==(const Request&) const = default;
-};
-struct Distance {
-    std::int64_t cost = -1; // unreachable
-    uint32_t hops = 0;
-    bool operator==(const Distance&) const = default;
-};
+using Link = HpaLink;
+using Request = HpaQuery;
+using Distance = HpaDistance;
+inline constexpr Distance no_path{-1, 0};
 
 enum class Method { per_request, by_origin, remember };
 struct Stats {

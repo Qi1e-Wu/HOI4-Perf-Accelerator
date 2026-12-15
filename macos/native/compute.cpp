@@ -7,11 +7,18 @@
 #include <atomic>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace {
 using namespace hoi4;
+
+// Keep C and C++ layout stable on both supported 64-bit architectures.
+static_assert(sizeof(HpaLink) == 12 && sizeof(HpaQuery) == 8 && sizeof(HpaDistance) == 16);
+static_assert(sizeof(HpaZone) == 4 && sizeof(HpaPort) == 4);
+static_assert(std::is_trivially_copyable_v<HpaDistance> && std::is_trivially_copyable_v<HpaZone>);
+static_assert(offsetof(HpaDistance, hops) == 8 && offsetof(HpaZone, avoid) == 2);
 
 struct SeaMap {
     struct Country {
@@ -171,23 +178,17 @@ int32_t railway(HpaFrame f, const HpaRail* r, HpaDistance* out, uint32_t n, HpaR
             return HPA_LIMIT;
         if (r->query_count != n || (n && (!r->queries || !out)) || (r->link_count && !r->links))
             return HPA_INVALID;
-        std::vector<routes::Link> links(r->link_count);
-        for (uint32_t i = 0; i < r->link_count; ++i) {
-            const auto edge = r->links[i];
-            if (edge.from >= r->nodes || edge.to >= r->nodes) return HPA_INVALID;
-            links[i] = {edge.from, edge.to, edge.cost};
-        }
-        std::vector<routes::Request> requests(n);
-        for (uint32_t i = 0; i < n; ++i) {
-            const auto q = r->queries[i];
-            if (q.from >= r->nodes || q.to >= r->nodes) return HPA_INVALID;
-            requests[i] = {q.from, q.to};
-        }
+        const std::span links{r->links, r->link_count};
+        const std::span requests{r->queries, n};
         routes::RowStats result{};
-        std::vector<routes::Distance> distances(n);
-        if (!state.cache.solve(f.session, r->nodes, links, requests, distances, result))
+        // The solver validates the graph and stages all fallible work before
+        // publishing output. Only diagnose invalid endpoints on a failed call.
+        if (!state.cache.solve(f.session, r->nodes, links, requests, {out, n}, result)) {
+            const auto invalid = [&](auto x) { return x.from >= r->nodes || x.to >= r->nodes; };
+            if (std::ranges::any_of(links, invalid) || std::ranges::any_of(requests, invalid))
+                return HPA_INVALID;
             return HPA_UNAVAILABLE;
-        for (uint32_t i = 0; i < n; ++i) out[i] = {distances[i].cost, distances[i].hops};
+        }
         *stats = {result.row_bytes, result.searches, result.reused_requests, result.evictions,
                   result.invalidated, result.proven};
         return HPA_OK;
@@ -201,18 +202,13 @@ int32_t sea_map(HpaFrame f, const HpaSea* s, HpaZone* out, uint32_t n, uint32_t*
         if (s->regions > 8192 || s->provinces > 65536) return HPA_LIMIT;
         if (s->provinces != n || s->port_count > n || !s->layout || !s->zones ||
             (s->port_count && !s->ports)) return HPA_INVALID;
-        std::vector<naval::Zone> zones(s->regions);
-        for (uint32_t i = 0; i < s->regions; ++i)
-            zones[i] = {s->zones[i].supply, s->zones[i].avoid};
-        std::vector<naval::Port> ports(s->port_count);
-        for (uint32_t i = 0; i < s->port_count; ++i)
-            ports[i] = {s->ports[i].province, s->ports[i].region};
+        const std::span zones{s->zones, s->regions};
+        const std::span ports{s->ports, s->port_count};
         if (!state.map || !state.map->matches(*s)) state.map.emplace(*s);
         auto& projection = state.map->for_country(s->country);
         const auto result = projection.update(f.session, zones, ports);
         if (result == naval::Change::invalid) return HPA_INVALID;
-        const auto values = projection.view();
-        for (uint32_t i = 0; i < n; ++i) out[i] = {values[i].supply, values[i].avoid};
+        std::ranges::copy(projection.view(), out);
         *change = result == naval::Change::rebuilt ? HPA_REBUILT :
                   result == naval::Change::updated ? HPA_UPDATED : HPA_UNCHANGED;
         return HPA_OK;

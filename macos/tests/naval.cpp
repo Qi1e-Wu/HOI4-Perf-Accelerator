@@ -13,7 +13,7 @@ using namespace hoi4::fixture;
 
 std::vector<Zone> full(std::span<const uint16_t> layout, std::span<const Zone> zones,
                        std::span<const Port> ports) {
-    std::vector<Zone> result(layout.size());
+    std::vector<Zone> result(layout.size(), Zone{-1, -1});
     for (std::size_t i = 0; i < layout.size(); ++i)
         if (layout[i] != land) result[i] = zones[layout[i]];
     for (auto port : ports) result[port.province] = zones[port.region];
@@ -30,7 +30,7 @@ void transitions() {
     CHECK(p.update(0, cells, ports) == Change::unchanged);
     ports.pop_back();
     CHECK(p.update(0, cells, ports) == Change::updated);
-    CHECK(p.view()[3] == Zone{});
+    CHECK(p.view()[3].supply == -1 && p.view()[3].avoid == -1);
     cells[0].avoid = 11;
     CHECK(p.update(0, cells, ports) == Change::updated);
     CHECK(p.view()[0].avoid == 11 && p.view()[1].avoid == 11);
