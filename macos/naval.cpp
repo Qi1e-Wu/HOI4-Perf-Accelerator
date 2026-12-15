@@ -1,14 +1,13 @@
 #include "naval.hpp"
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace hoi4::naval {
-Projection::Projection(std::span<const uint16_t> layout, uint16_t regions) {
+Layout::Layout(std::span<const uint16_t> layout, uint16_t regions) {
     if (!regions || regions > 8192 || layout.empty() || layout.size() > 65536)
         throw std::invalid_argument("invalid naval layout size");
     members_.resize(regions);
-    last_.resize(regions);
-    values_.resize(layout.size());
     port_slot_.resize(layout.size());
     for (std::size_t i = 0; i < layout.size(); ++i) {
         const auto r = layout[i];
@@ -19,6 +18,15 @@ Projection::Projection(std::span<const uint16_t> layout, uint16_t regions) {
         else
             throw std::invalid_argument("invalid sea region");
     }
+}
+
+Projection::Projection(std::span<const uint16_t> layout, uint16_t regions)
+    : Projection(std::make_shared<const Layout>(layout, regions)) {}
+
+Projection::Projection(std::shared_ptr<const Layout> layout) : layout_(std::move(layout)) {
+    if (!layout_) throw std::invalid_argument("missing naval layout");
+    last_.resize(layout_->members_.size());
+    values_.resize(layout_->port_slot_.size());
 }
 
 Change Projection::update(std::uint64_t session, std::span<const Zone> regions,
@@ -34,7 +42,7 @@ Change Projection::update(std::uint64_t session, std::span<const Zone> regions,
     const bool new_ports = rebuild || !std::ranges::equal(ports, ports_);
     if (new_ports) {
         // Reject duplicates and mappings to sea provinces before any writes.
-        auto available = port_slot_;
+        auto available = layout_->port_slot_;
         for (auto port : ports) {
             if (port.province >= values_.size() || port.region >= regions.size() ||
                 !available[port.province])
@@ -47,7 +55,7 @@ Change Projection::update(std::uint64_t session, std::span<const Zone> regions,
     }
     for (std::size_t r = 0; r < regions.size(); ++r) {
         if (!rebuild && regions[r] == last_[r]) continue;
-        for (auto province : members_[r]) values_[province] = regions[r];
+        for (auto province : layout_->members_[r]) values_[province] = regions[r];
         last_[r] = regions[r];
     }
     // A lost port has already been cleared even if no sea regions changed.

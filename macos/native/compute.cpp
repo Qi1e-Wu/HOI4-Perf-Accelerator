@@ -7,23 +7,50 @@
 #include <atomic>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
 using namespace hoi4;
 
 struct SeaMap {
-    uint32_t country, regions;
+    struct Country {
+        uint32_t id;
+        naval::Projection projection;
+    };
+
+    uint32_t regions;
     std::vector<uint16_t> layout;
-    naval::Projection projection;
+    std::shared_ptr<const naval::Layout> index;
+    std::vector<Country> countries;
+    std::size_t capacity, next = 0;
 
     explicit SeaMap(const HpaSea& s)
-        : country(s.country), regions(s.regions), layout(s.layout, s.layout + s.provinces),
-          projection(layout, static_cast<uint16_t>(regions)) {}
+        : regions(s.regions), layout(s.layout, s.layout + s.provinces),
+          index(std::make_shared<const naval::Layout>(layout, static_cast<uint16_t>(regions))) {
+        // Reserve for the maximum possible port list in each entry. The
+        // common layout and single-call scratch are accounted separately.
+        const auto bytes = sizeof(Country) + regions * sizeof(naval::Zone) +
+                           layout.size() * (sizeof(naval::Zone) + sizeof(naval::Port));
+        capacity = std::min<std::size_t>(512, (32u << 20) / bytes);
+        countries.reserve(capacity);
+    }
 
     bool matches(const HpaSea& s) const {
-        return country == s.country && regions == s.regions && layout.size() == s.provinces &&
+        return regions == s.regions && layout.size() == s.provinces &&
                std::equal(layout.begin(), layout.end(), s.layout);
+    }
+
+    naval::Projection& for_country(uint32_t id) {
+        for (auto& c : countries)
+            if (c.id == id) return c.projection;
+        Country entry{id, naval::Projection(index)};
+        if (countries.size() < capacity)
+            return countries.emplace_back(std::move(entry)).projection;
+        auto& victim = countries[next];
+        victim = std::move(entry);
+        next = (next + 1) % capacity;
+        return victim.projection;
     }
 };
 
@@ -181,7 +208,7 @@ int32_t sea_map(HpaFrame f, const HpaSea* s, HpaZone* out, uint32_t n, uint32_t*
         for (uint32_t i = 0; i < s->port_count; ++i)
             ports[i] = {s->ports[i].province, s->ports[i].region};
         if (!state.map || !state.map->matches(*s)) state.map.emplace(*s);
-        auto& projection = state.map->projection;
+        auto& projection = state.map->for_country(s->country);
         const auto result = projection.update(f.session, zones, ports);
         if (result == naval::Change::invalid) return HPA_INVALID;
         const auto values = projection.view();

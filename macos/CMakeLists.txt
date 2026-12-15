@@ -131,4 +131,8 @@ if(BUILD_TESTING)
     target_link_libraries(test_compute_host PRIVATE ${CMAKE_DL_LIBS})
     add_dependencies(test_compute_host hoi4_compute)
     add_test(NAME native_host COMMAND test_compute_host "$<TARGET_FILE:hoi4_compute>")
+
+    add_executable(test_compute_scenarios tests/compute_scenarios.cpp)
+    target_link_libraries(test_compute_scenarios PRIVATE hoi4_compute mac_scenarios Threads::Threads)
+    add_test(NAME native_scenarios COMMAND test_compute_scenarios)
 endif()
