@@ -2,9 +2,9 @@
 
 [English](README.md) | **简体中文**
 
-> **macOS 分支**　[实测结果](docs/macos-results.md) · [可选的 TFR 规则包](macos/runtime/README.md) · [离线算法和构建](macos/README.md)
+> **macOS 分支**　[实测结果](docs/macos-results.md) · [可选的 TFR 规则包](macos/runtime/README.md) · [计算库与接入进度](macos/native/README.md) · [离线算法和构建](macos/README.md)
 >
-> 下文的安装步骤、性能和兼容性数据适用于 Windows 插件。Mac 版只在隔离游戏里验证了部分规则，尚无稳定的整局提速证据。C++ 算法目前仅离线运行。
+> 下文的安装步骤、性能和兼容性数据适用于 Windows 插件。Mac 版只在隔离游戏里验证了部分规则，尚无稳定的整局提速证据。双架构 C++ 计算库已通过独立加载测试，Steam 版游戏尚未调用它。
 
 [![在线编译状态](https://github.com/nsYW/HOI4-Perf-Accelerator/actions/workflows/build.yml/badge.svg)](https://github.com/nsYW/HOI4-Perf-Accelerator/actions/workflows/build.yml)
 [![支持版本](https://img.shields.io/badge/HOI4-Steam%201.20.1%2B%20(0--RVA)-blue)](#安装与使用)
