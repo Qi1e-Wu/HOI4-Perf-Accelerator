@@ -155,6 +155,19 @@ def remove(home):
     return "removed"
 
 
+def matches_names(home, order, package, observed):
+    # HOI4 emits the active names in a different order from dlc_load.json.
+    # Check exact membership, and use the manifest for selection order.
+    expected = [package]
+    for ref in order:
+        text = ai_overlay.read_file(home / ref).decode("utf-8-sig")
+        entries = re.findall(r'(?im)^\s*name\s*=\s*"([^"\\\r\n]+)"\s*$', text)
+        if len(entries) != 1 or len(re.findall(r"(?im)^\s*name\s*=", text)) != 1:
+            return False
+        expected.extend(entries)
+    return len(set(expected)) == len(expected) and sorted(expected) == sorted(observed)
+
+
 def status(home, root=ai_overlay.DEFAULT_ROOT):
     current = inspect(home)
     order, selected = selection(home)
@@ -172,6 +185,7 @@ def status(home, root=ai_overlay.DEFAULT_ROOT):
         log = evidence.snapshot(home)
         latest = max(
             [evidence.modified(home / REF), evidence.modified(home / "dlc_load.json")]
+            + [evidence.modified(home / ref) for ref in order]
             + [evidence.modified(home / "mod" / KEY / rel) for rel in files]
         )
         result["loaded_in_last_game"] = bool(
@@ -181,8 +195,8 @@ def status(home, root=ai_overlay.DEFAULT_ROOT):
             and log["game_hash"]
             and log["complete_mod_list"]
             and log["run_id"] > latest
-            and log["active_mods"].count(name) == 1
-            and len(log["active_mods"]) == len(order) + 1
+            and log["mod_order"] == [*order, REF]
+            and matches_names(home, order, name, log["active_mods"])
         )
     return result
 

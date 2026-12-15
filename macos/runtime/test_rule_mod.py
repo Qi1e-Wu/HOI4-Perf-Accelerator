@@ -63,6 +63,10 @@ class LocalRules(unittest.TestCase):
         self.assertEqual(self.manifest.read_bytes(), before)
 
     def test_selection_and_fresh_engine_evidence_are_different(self):
+        for ref, label in zip(self.mods, ("base", "last")):
+            path = self.home / ref
+            path.write_text(f'name="{label}"\n' + path.read_text())
+            os.utime(path, (1, 1))
         self.assertFalse(self.status()["installed"])
         old = self.manifest.read_bytes()
         name = self.install()
@@ -97,7 +101,16 @@ class LocalRules(unittest.TestCase):
         for leaf in (self.external, self.manifest, *self.folder.rglob("*")):
             os.utime(leaf, (1, 1))
         self.assertTrue(self.status()["loaded_in_last_game"])
-        syslog.write_text(syslog.read_text().replace(name, "previous build"))
+        original = syslog.read_text()
+        syslog.write_text(original.replace("Mod: base", "Mod: unrelated"))
+        self.assertFalse(self.status()["loaded_in_last_game"])
+        syslog.write_text(original.replace("Mod: base", "Mod: last"))
+        self.assertFalse(self.status()["loaded_in_last_game"])
+        syslog.write_text(original.replace(name, "previous build"))
+        self.assertFalse(self.status()["loaded_in_last_game"])
+        syslog.write_text(original)
+        later = (logs / "code_revisions.log").stat().st_mtime_ns + 1_000_000_000
+        os.utime(self.home / self.mods[0], ns=(later, later))
         self.assertFalse(self.status()["loaded_in_last_game"])
         self.choose([rule_mod.REF, *self.mods])
         with self.assertRaises(ValueError):
