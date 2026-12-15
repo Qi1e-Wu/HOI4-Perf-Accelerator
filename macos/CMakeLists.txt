@@ -148,3 +148,20 @@ if(BUILD_TESTING)
     add_test(NAME state_compiler COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/state_compiler.py" "$<TARGET_FILE:hoi4_state_compiler>")
 endif()
+
+# This loader belongs to the opt-in host. It has no link-time dependency on
+# the compute dylib and can fall back cleanly if the package is incomplete.
+add_library(mac_air_loader STATIC native/air_loader.cpp)
+target_include_directories(mac_air_loader PUBLIC native)
+target_link_libraries(mac_air_loader PRIVATE mac_options ${CMAKE_DL_LIBS})
+set_target_properties(mac_air_loader PROPERTIES CXX_VISIBILITY_PRESET hidden)
+if(BUILD_TESTING)
+    add_library(bad_compute SHARED tests/bad_compute.c)
+    target_include_directories(bad_compute PRIVATE native)
+    add_executable(test_air_loader tests/air_loader.cpp)
+    target_link_libraries(test_air_loader PRIVATE mac_air_loader mac_options)
+    add_dependencies(test_air_loader hoi4_compute bad_compute)
+    add_test(NAME native_loader COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/air_loader.py" "$<TARGET_FILE:test_air_loader>"
+        "$<TARGET_FILE:hoi4_compute>" "$<TARGET_FILE:bad_compute>")
+endif()
