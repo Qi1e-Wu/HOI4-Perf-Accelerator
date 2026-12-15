@@ -96,6 +96,77 @@ void run(const Scenario& scene) {
                 batches, phase.changes);
 }
 
+void route(const Scenario& scene, uint32_t step, bool prefer) {
+    Phase p(scene.id);
+    p.shadow();
+    ++p.stamp.revision;
+    const auto status = p.snapshot.try_prepare(*api, p.stamp, p.world.views, countries, step);
+    if (prefer) {
+        CHECK(status == HPA_OK);
+        workers(p.stamp, 4);
+        CHECK(p.snapshot.publish(*api, p.stamp, p.world.views) == HPA_OK);
+    } else {
+        CHECK(status == HPA_AIR_PREFER_ORIGINAL);
+        CHECK(!p.snapshot.input().flags && api->work(p.stamp) == HPA_STALE);
+        check_original(p.world);
+        CHECK(hoi4::air::update(p.world.views, countries, step, hoi4::air::Path::mask64));
+    }
+    p.world.verify();
+    HpaAirStats s{};
+    CHECK(api->stats(p.stamp.session, &s) == HPA_OK && s.accepted == uint64_t(prefer));
+    CHECK(s.requests == 1 + uint64_t(prefer));
+}
+
+void widths() {
+    HpaFrame stamp{0, 0};
+    CHECK(api->open(&stamp.session) == HPA_OK);
+    AirSnapshot snap;
+    for (const uint32_t n : {1, 2, 7, 8, 9, 15, 17, 63, 64, 65, 511, 513, 4095}) {
+        std::vector<hoi4::air::Target> targets;
+        std::vector<uint8_t> flags(n * 3, 0), expected(n * 3, 1);
+        std::vector<hoi4::air::Region> rows;
+        for (uint32_t c = 0; c < n; ++c) {
+            targets.push_back({int32_t(c)});
+            if (c % 3 == 1) flags[c + n] = expected[c + n] = 255;
+        }
+        const hoi4::air::Wing w{-1, true, true, targets};
+        for (uint32_t r = 0; r < 3; ++r)
+            rows.push_back({{&w, 1}, std::span(flags).subspan(r * n, n)});
+        for (unsigned round = 0; round < 2; ++round) {
+            ++stamp.revision;
+            CHECK(snap.capture(stamp, rows, n) == HPA_OK);
+            const auto input = snap.input();
+            CHECK(api->prepare(stamp, &input, 4) == HPA_OK && api->work(stamp) == HPA_OK);
+            if (!round)
+                CHECK(api->compare(stamp, stamp, expected.data(), expected.size()) == HPA_OK);
+            else
+                CHECK(snap.publish(*api, stamp, rows) == HPA_OK);
+        }
+        CHECK(flags == expected);
+    }
+    CHECK(api->close(stamp.session) == HPA_OK);
+}
+
+void malformed_offer() {
+    // A broken producer must never get an early store past validation.
+    static uint8_t result[9] = {1, 1, 1, 1, 1, 1, 1, 1, 2};
+    HpaAirAdapter bad{};
+    bad.publish = [](HpaFrame stamp, HpaAirAccept accept, void* ctx) -> int32_t {
+        CHECK(!accept(ctx, stamp, result, 9, 1));
+        return HPA_AIR_DECLINED;
+    };
+    uint8_t flags[9]{};
+    const hoi4::air::Region row{{}, flags};
+    AirSnapshot snapshot;
+    for (uint8_t last : {0, 9, 255}) {
+        flags[8] = last;
+        result[8] = last == 0 ? 2 : 1;
+        CHECK(snapshot.capture({1, 1}, {&row, 1}, 9) == HPA_OK);
+        CHECK(snapshot.publish(bad, {1, 1}, {&row, 1}) == HPA_AIR_DECLINED);
+        CHECK(flags[8] == last && std::all_of(flags, flags + 8, [](auto f) { return !f; }));
+    }
+}
+
 void changed_input() {
     Phase p(Case::A);
     p.shadow();
@@ -207,6 +278,14 @@ int main() {
     api = hpa_get_air_adapter(HPA_AIR_ADAPTER_V1, sizeof(HpaAirAdapter));
     CHECK(api);
     for (const auto& scene : scenarios) run(scene);
+    for (const auto& scene : scenarios) {
+        const auto id = scene.id;
+        const bool large = id <= Case::E;
+        route(scene, 4, large || id == Case::sparse || id == Case::dense);
+        route(scene, 64, id == Case::dense);
+    }
+    widths();
+    malformed_offer();
     changed_input();
     concurrent_offer();
     capacity();

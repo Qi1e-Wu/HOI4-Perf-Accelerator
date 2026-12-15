@@ -13,6 +13,11 @@ class AirSnapshot {
 public:
     using Rows = std::span<const air::Region>;
 
+    // Optional cost filter for strided host views. PREFER_ORIGINAL means
+    // run the original phase, never skip its effects. capture bypasses this
+    // filter for shadow checks or hosts with their own measurements.
+    [[nodiscard]] int32_t try_prepare(const HpaAirAdapter& api, HpaFrame stamp, Rows rows,
+                                      uint32_t countries, uint32_t step);
     [[nodiscard]] int32_t capture(HpaFrame stamp, Rows rows, uint32_t countries) noexcept;
     [[nodiscard]] HpaAir input() const noexcept;
     // The caller holds its write barrier for this entire call. No region
@@ -20,6 +25,7 @@ public:
     [[nodiscard]] int32_t publish(const HpaAirAdapter& api, HpaFrame current, Rows rows) const;
 
 private:
+    int32_t copy(HpaFrame stamp, Rows rows, uint32_t countries, uint32_t step) noexcept;
     [[nodiscard]] bool unchanged(Rows rows) const noexcept;
 
     HpaFrame stamp_{};

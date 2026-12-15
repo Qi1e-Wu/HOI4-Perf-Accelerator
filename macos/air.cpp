@@ -81,20 +81,6 @@ void by_target(Regions regions, uint32_t first, uint32_t end) {
     }
 }
 
-// With mostly prefilled flags, the baseline can skip entire target scans.
-// A sample only selects an equivalent algorithm, never skips an update.
-bool mostly_filled(Regions regions, uint32_t countries) {
-    unsigned filled = 0;
-    constexpr unsigned samples = 16;
-    for (unsigned i = 0; i < samples; ++i) {
-        const auto& region = regions[i * regions.size() / samples];
-        const auto id = (uint64_t{i} * 7 % samples) * countries / samples;
-        if (region.flag(id)) ++filled;
-        if (i + 1 - filled > 2) return false;
-    }
-    return true;
-}
-
 // Transpose once per update. Each worker range can then read just its rows.
 // Scratch storage dies with the phase, including on same-address save reloads.
 void snapshot(Regions regions, uint32_t countries, uint32_t step) {

@@ -1,5 +1,8 @@
 #include "air_snapshot.hpp"
 
+#include <algorithm>
+#include <cstring>
+
 namespace hoi4::native {
 namespace {
 bool readable(const air::Region& row, uint32_t countries) noexcept {
@@ -8,11 +11,30 @@ bool readable(const air::Region& row, uint32_t countries) noexcept {
 }
 } // namespace
 
+int32_t AirSnapshot::try_prepare(const HpaAirAdapter& api, HpaFrame stamp, Rows rows,
+                                 uint32_t countries, uint32_t step) {
+    if (!step) {
+        stamp_ = {};
+        return HPA_INVALID;
+    }
+    const auto status = copy(stamp, rows, countries, step);
+    if (status != HPA_OK) return status;
+    const auto in = input();
+    const auto rc = api.prepare(stamp, &in, step);
+    if (rc != HPA_OK) stamp_ = {};
+    return rc;
+}
+
 int32_t AirSnapshot::capture(HpaFrame stamp, Rows rows, uint32_t countries) noexcept {
+    return copy(stamp, rows, countries, 0);
+}
+
+int32_t AirSnapshot::copy(HpaFrame stamp, Rows rows, uint32_t countries, uint32_t step) noexcept {
     stamp_ = {};
     if (!stamp.session || !stamp.revision || !countries || rows.empty()) return HPA_INVALID;
     if (countries > HPA_AIR_COUNTRIES || rows.size() > HPA_AIR_REGIONS) return HPA_LIMIT;
-    uint32_t wings = 0, targets = 0;
+    uint32_t wings = 0, targets = 0, active_targets = 0;
+    bool possible = false;
     for (const auto& row : rows) {
         if (!readable(row, countries)) return HPA_INVALID;
         if (row.wings.size() > HPA_AIR_WINGS - wings) return HPA_LIMIT;
@@ -20,24 +42,43 @@ int32_t AirSnapshot::capture(HpaFrame stamp, Rows rows, uint32_t countries) noex
         for (const auto& w : row.wings) {
             if (w.targets.size() > HPA_AIR_TARGETS - targets) return HPA_LIMIT;
             targets += w.targets.size();
+            if (w.active) {
+                active_targets += w.targets.size();
+                possible |= w.output && !w.targets.empty();
+            }
         }
     }
+    if (step) {
+        // Empirical crossover for the decoded fixtures. A mask64 worker
+        // scans each wing list again for every group of up to 64 countries.
+        // Demand multiple groups and at least four visits per flag before
+        // paying to gather and recheck the entire strided table.
+        const auto group = std::min(step, 64u);
+        if (!possible || countries < 4 * group || active_targets < 4 * group * rows.size() ||
+            air::mostly_filled(rows, countries)) return HPA_AIR_PREFER_ORIGINAL;
+    }
     try {
-        sizes_.clear();
-        wings_.clear();
-        targets_.clear();
-        flags_.clear();
+        // Size the output once. Keep the allocation across phases.
         sizes_.reserve(rows.size());
         wings_.reserve(wings);
         targets_.reserve(targets);
         flags_.reserve(rows.size() * countries);
+        sizes_.resize(rows.size());
+        wings_.resize(wings);
+        targets_.resize(targets);
+        flags_.resize(rows.size() * countries);
+        uint32_t r = 0, wing = 0, target = 0;
         for (const auto& row : rows) {
-            sizes_.push_back(row.wings.size());
+            sizes_[r] = row.wings.size();
             for (const auto& w : row.wings) {
-                wings_.push_back({w.owner, uint32_t(w.targets.size()), w.active, w.output});
-                for (const auto t : w.targets) targets_.push_back(t.id);
+                wings_[wing++] = {w.owner, uint32_t(w.targets.size()), w.active, w.output};
+                for (const auto t : w.targets) targets_[target++] = t.id;
             }
-            for (uint32_t c = 0; c < countries; ++c) flags_.push_back(row.flag(c));
+            auto* dst = flags_.data() + r++ * countries;
+            if (row.stride == 1)
+                std::copy_n(row.flags.data(), countries, dst);
+            else
+                for (uint32_t c = 0; c < countries; ++c) dst[c] = row.flag(c);
         }
     } catch (...) {
         return HPA_UNAVAILABLE;
@@ -89,12 +130,24 @@ int32_t AirSnapshot::publish(const HpaAirAdapter& api, HpaFrame current, Rows ro
             !source.unchanged(dst.rows)) return 0;
         // Only zero-to-one transitions are legal. Validate the whole offer
         // before publishing even its first changed flag.
-        for (uint32_t i = 0; i < source.flags_.size(); ++i) {
-            const auto initial = source.flags_[i];
-            if (initial != result[i] && (initial || result[i] != 1)) return 0;
-        }
+        const auto* flags = source.flags_.data();
+        uint8_t invalid = 0;
         for (uint32_t i = 0; i < source.flags_.size(); ++i)
-            if (source.flags_[i] != result[i]) dst.rows[i / countries].flag(i % countries) = 1;
+            invalid |= flags[i] ? result[i] != flags[i] : result[i] > 1;
+        if (invalid) return 0;
+        // In sparse wars most groups of eight flags are untouched.
+        for (const auto& row : dst.rows) {
+            uint32_t c = 0;
+            for (; c + 8 <= countries; c += 8) {
+                if (!std::memcmp(flags + c, result + c, 8)) continue;
+                for (uint32_t j = c; j < c + 8; ++j)
+                    if (flags[j] != result[j]) row.flag(j) = 1;
+            }
+            for (; c < countries; ++c)
+                if (flags[c] != result[c]) row.flag(c) = 1;
+            flags += countries;
+            result += countries;
+        }
         return 1;
     }, &destination);
 }

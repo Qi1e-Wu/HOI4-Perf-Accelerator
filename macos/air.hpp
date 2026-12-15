@@ -24,6 +24,21 @@ struct Region {
     std::uint8_t& flag(std::size_t id) const { return flags[id * stride]; }
 };
 
+// With mostly prefilled flags, the baseline can skip entire target scans.
+// A sample only selects an equivalent algorithm, never skips an update.
+// Both dimensions must be nonzero and all regions readable.
+inline bool mostly_filled(std::span<const Region> regions, std::uint32_t countries) noexcept {
+    unsigned filled = 0;
+    constexpr unsigned samples = 16;
+    for (unsigned i = 0; i < samples; ++i) {
+        const auto& region = regions[i * regions.size() / samples];
+        const auto id = (std::uint64_t{i} * 7 % samples) * countries / samples;
+        if (region.flag(id)) ++filled;
+        if (i + 1 - filled > 2) return false;
+    }
+    return true;
+}
+
 // phase consumes the full country range without reconstructing worker batches.
 // Only suitable for exclusive ownership of a complete update, not a worker callback.
 enum class Path { mask64, adaptive, snapshot, phase };
