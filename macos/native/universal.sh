@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build only the compute library and its two local test hosts. No game required.
+# Build only the compute library and its local test hosts. No game required.
 set -euo pipefail
 if [[ $# -gt 1 ]]; then
     echo "usage: bash macos/native/universal.sh [build-directory]" >&2
@@ -15,8 +15,8 @@ for cpu in arm64 x86_64; do
     dir="$build/$cpu"
     cmake -G "Unix Makefiles" -S "$root" -B "$dir" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_OSX_ARCHITECTURES="$cpu" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DBUILD_TESTING=ON
-    cmake --build "$dir" --parallel --target test_compute_host test_compute_scenarios
-    ctest --test-dir "$dir" --output-on-failure --no-tests=error -R '^native_(host|scenarios)$'
+    cmake --build "$dir" --parallel --target test_compute_host test_compute_scenarios test_compute_capacity
+    ctest --test-dir "$dir" --output-on-failure --no-tests=error -R '^native_(host|scenarios|capacity)$'
 done
 
 # Publish only after both processes have loaded the same combined file.
