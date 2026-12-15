@@ -4,7 +4,7 @@
 
 > **macOS branch** · [Results](docs/macos-results.md) · [Optional TFR rules](macos/runtime/README.md) · [Compute library and integration status](macos/native/README.md) · [Offline benchmarks](macos/README.md)
 >
-> The installation steps, performance figures and compatibility claims below apply to the Windows plugin. The Mac experiments have verified selected in-game rule checks. Campaign speedups remain unproven. Standalone hosts can load the universal C++ library. The Steam game does not call it yet.
+> The installation steps, performance figures and compatibility claims below apply to the Windows plugin. The Mac experiments have verified selected in-game rule checks. Campaign speedups remain unproven. Standalone hosts can load the universal air adapter and apply its results. Integration with the Steam game is still pending.
 
 [![Build & Test](https://github.com/nsYW/HOI4-Perf-Accelerator/actions/workflows/build.yml/badge.svg)](https://github.com/nsYW/HOI4-Perf-Accelerator/actions/workflows/build.yml)
 [![HOI4 Version](https://img.shields.io/badge/HOI4-Steam%201.20.1%2B%20(0--RVA)-blue)](#installation)
